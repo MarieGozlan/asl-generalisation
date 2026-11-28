@@ -1,0 +1,10 @@
+torch>=2.2
+torchvision>=0.17
+numpy
+pillow
+scikit-learn
+matplotlib
+kagglehub
+mediapipe>=0.10.14
+# uniquement pour scripts/demo_webcam.py, en local :
+# opencv-python

@@ -1,0 +1,18 @@
+# Données : jamais dans le git (consigne du prof). Elles se téléchargent avec scripts/.
+data/
+
+# Checkpoints et fichiers lourds
+*.pt
+*.pth
+*.ckpt
+
+# On garde les métriques et figures des runs, pas les poids
+runs/**/best.pt
+
+# Python / notebooks
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+kaggle.json
+.DS_Store
