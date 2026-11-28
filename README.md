@@ -29,8 +29,6 @@ python -m asl.run --name essai --train asl_alphabet --max-per-class 200 --epochs
 python -m asl.run --help                       # toutes les options
 ```
 
-Mettre le projet sur GitHub : [`docs/guide_github.md`](docs/guide_github.md).
-
 ## Organisation du code
 
 ```
