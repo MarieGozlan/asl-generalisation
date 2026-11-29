@@ -20,7 +20,7 @@ main compte comme une erreur.
 | e1_mobilenet_v3_large_random | image | mobilenet_v3_large | none | random | 99,99 % | 53,3 % | 13,8 % |
 | e1_resnet18_block | image | resnet18 | none | block | 79,5 % | 48,1 % | 9,8 % |
 | e1_resnet18_random | image | resnet18 | none | random | 99,99 % | 69,3 % | 13,6 % |
-| e2a_depuis_sign_mnist | image | resnet18 | none | block | 99,99 % | 12,5 % | — |
+| e2a_depuis_sign_mnist | image | resnet18 | none | block | 100 % | 12,5 % | — |
 | e3_crop | crop | resnet18 | none | block | 86,9 % (main détectée 35,7 %) | 69,6 % (main détectée 96,2 %) | 13,7 % (main détectée 4,2 %) |
 | e3_image | image | resnet18 | none | block | 78,0 % | 58,2 % | 11,6 % |
 | e3_keypoints | keypoints | MLP | none | block | 32,6 % (main détectée 35,7 %) | 85,8 % (main détectée 96,2 %) | 0,8 % (main détectée 4,2 %) |
