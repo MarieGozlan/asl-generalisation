@@ -1,4 +1,4 @@
-"""Lecture des bases standardisées, découpages et jeux de données PyTorch.
+"""Lecture des bases standardisées, manifeste CSV, découpages et jeux de données PyTorch.
 
 Découpages disponibles pour une base (70 % train / 15 % validation / 15 % test,
 lettre par lettre) :
@@ -19,6 +19,7 @@ Trois façons de présenter une image au modèle (« input ») :
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import random
 import re
@@ -28,8 +29,8 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from PIL import Image
-from torch.utils.data import Dataset
+from PIL import Image, ImageOps
+from torch.utils.data import Dataset, WeightedRandomSampler
 from torchvision import transforms as T
 
 from .bases import IMG_EXT, STD_ROOT
@@ -45,6 +46,7 @@ class Sample:
     label: int
     person: str
     base: str
+    weight: float = 1.0
 
     @property
     def key(self) -> str:
@@ -58,12 +60,7 @@ def _file_number(p: Path) -> int:
 
 
 def load_base(name: str, std_root: Path = STD_ROOT, max_per_class: int | None = None) -> list[Sample]:
-    """Toutes les images d'une base standardisée (data/std/<name>/<LETTRE>/...).
-
-    `max_per_class` garde un sous-ensemble régulier (une image sur k, dans l'ordre),
-    identique d'un appel à l'autre : utile pour des essais rapides, et pour que
-    les points clés pré-calculés correspondent exactement aux mêmes images.
-    """
+    """Toutes les images d'une base standardisée (data/std/<name>/<LETTRE>/...)."""
     root = Path(std_root) / name
     if not root.exists():
         raise FileNotFoundError(f"Base {name!r} introuvable dans {std_root}. Préparez-la avec `python -m asl.bases`.")
@@ -82,6 +79,64 @@ def load_base(name: str, std_root: Path = STD_ROOT, max_per_class: int | None = 
     if not samples:
         raise FileNotFoundError(f"Aucune image dans {root}")
     return samples
+
+
+def load_manifest(
+    manifest_csv: Path,
+    splits: set[str] | list[str] | None = None,
+    domains: set[str] | list[str] | None = None,
+    max_per_class: int | None = None,
+) -> list[Sample]:
+    """Charge des Sample depuis dataset_manifest.csv en préservant domain, person_id et sample_weight."""
+    manifest_csv = Path(manifest_csv)
+    if not manifest_csv.exists():
+        raise FileNotFoundError(
+            f"Manifeste introuvable : {manifest_csv}. Générez-le avec `python -m asl.bases manifest`."
+        )
+    allowed_splits = set(splits) if splits is not None else None
+    allowed_domains = set(domains) if domains is not None else None
+
+    by_label: dict[int, list[Sample]] = defaultdict(list)
+    with open(manifest_csv, encoding="utf-8") as fh:
+        for row in csv.DictReader(fh):
+            if allowed_splits is not None and row["split"] not in allowed_splits:
+                continue
+            if allowed_domains is not None and row["domain"] not in allowed_domains:
+                continue
+            letter = normalize(row["label"])
+            if letter is None:
+                continue
+            s = Sample(
+                path=Path(row["path"]),
+                label=LETTER_TO_IDX[letter],
+                person=row.get("person_id", "inconnu") or "inconnu",
+                base=row["domain"],
+                weight=float(row.get("sample_weight", 1.0) or 1.0),
+            )
+            by_label[s.label].append(s)
+
+    samples: list[Sample] = []
+    for label in sorted(by_label):
+        items = by_label[label]
+        if max_per_class and len(items) > max_per_class:
+            step = len(items) / max_per_class
+            items = [items[int(i * step)] for i in range(max_per_class)]
+        samples.extend(items)
+    if not samples:
+        raise FileNotFoundError(f"Aucune image retenue dans {manifest_csv} (splits={splits}, domains={domains})")
+    return samples
+
+
+def make_weighted_sampler(samples: list[Sample], num_samples: int | None = None) -> WeightedRandomSampler | None:
+    """Crée un WeightedRandomSampler si les poids des exemples ne sont pas tous égaux."""
+    weights = [float(s.weight) for s in samples]
+    if not weights or (max(weights) - min(weights)) < 1e-6:
+        return None
+    return WeightedRandomSampler(
+        weights=torch.as_tensor(weights, dtype=torch.double),
+        num_samples=num_samples or len(weights),
+        replacement=True,
+    )
 
 
 def persons_of(samples: list[Sample]) -> list[str]:
@@ -152,22 +207,49 @@ def describe(samples: list[Sample]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Transformations
+# Transformations (toutes picklables pour num_workers > 0 sous Windows et Colab)
 # ---------------------------------------------------------------------------
-def build_transforms(img_size: int = 224, augment: str = "none"):
+class PadToSquare:
+    """Ajoute des bandes symétriques pour rendre une image carrée sans déformation."""
+
+    def __init__(self, fill: tuple[int, int, int] = (0, 0, 0)):
+        self.fill = fill
+
+    def __call__(self, img: Image.Image) -> Image.Image:
+        w, h = img.size
+        if w == h:
+            return img
+        diff = abs(w - h)
+        pad_left = diff // 2 if w < h else 0
+        pad_right = diff - pad_left if w < h else 0
+        pad_top = diff // 2 if h < w else 0
+        pad_bottom = diff - pad_top if h < w else 0
+        return ImageOps.expand(img, border=(pad_left, pad_top, pad_right, pad_bottom), fill=self.fill)
+
+
+def build_transforms(
+    img_size: int = 224,
+    augment: str = "none",
+    pad_to_square: bool = True,
+    hflip: bool = False,
+):
     """Renvoie (transform_train, transform_eval).
 
     augment :
-      - "none"   : redimensionnement + normalisation ;
-      - "light"  : recadrage aléatoire, petite rotation ;
-      - "strong" : en plus, couleurs, flou, niveaux de gris, effacement aléatoire.
-    Jamais de retournement horizontal : il transformerait une main droite en main gauche.
+    - "none"   : (PadToSquare +) redimensionnement + normalisation ;
+    - "light"  : recadrage aléatoire, petite rotation ;
+    - "strong" : en plus, couleurs, flou, niveaux de gris, effacement aléatoire.
+    hflip : active RandomHorizontalFlip(p=0.5) en entraînement (ablation main gauche/droite).
     """
+    pre = [PadToSquare()] if pad_to_square else []
     norm = [T.ToTensor(), T.Normalize(IMAGENET_MEAN, IMAGENET_STD)]
-    evalt = T.Compose([T.Resize((img_size, img_size))] + norm)
+    evalt = T.Compose(pre + [T.Resize((img_size, img_size))] + norm)
+
+    flip = [T.RandomHorizontalFlip(p=0.5)] if hflip else []
     if augment == "none":
-        return evalt, evalt
-    geo = [T.RandomResizedCrop(img_size, scale=(0.6, 1.0), ratio=(0.8, 1.25)), T.RandomRotation(15)]
+        return (T.Compose(pre + flip + [T.Resize((img_size, img_size))] + norm) if flip else evalt), evalt
+
+    geo = pre + flip + [T.RandomResizedCrop(img_size, scale=(0.6, 1.0), ratio=(0.8, 1.25)), T.RandomRotation(15)]
     if augment == "light":
         return T.Compose(geo + norm), evalt
     if augment == "strong":
@@ -192,13 +274,7 @@ def stable_seed(*parts) -> int:
 
 
 class ImageDataset(Dataset):
-    """Images (entières ou recadrées sur la main), avec une dégradation optionnelle.
-
-    corruption : fonction (image PIL, rng) -> image PIL, appliquée avant le
-                 recadrage, comme une vraie photo dégradée.
-    boxes      : {clé d'image: (x0, y0, x1, y1) normalisés} pour le mode "crop".
-                 Sans boîte (main non détectée), on garde l'image entière.
-    """
+    """Images (entières ou recadrées sur la main), avec une dégradation optionnelle."""
 
     def __init__(self, samples, transform, boxes=None, corruption=None, corruption_tag=""):
         self.samples = samples

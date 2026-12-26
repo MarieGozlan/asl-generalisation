@@ -3,11 +3,11 @@
     python -m asl.summarize            # lit runs/**/results.json
 
 Produit dans runs/_synthese/ :
-  - tous_les_resultats.csv  : une ligne par (expérience, jeu évalué)
-  - protocoles.csv          : même base (aléatoire / blocs / personnes) vs autre base
-  - robustesse.csv          : accuracy par dégradation et par niveau
-  - figures : protocoles.png, robustesse_<exp>.png, robustesse_comparaison.png,
-              matrice_inter_bases_<groupe>.png, loso.png
+- tous_les_resultats.csv  : une ligne par (expérience, jeu évalué)
+- protocoles.csv          : même base (aléatoire / blocs / personnes) vs autre base
+- robustesse.csv          : accuracy par dégradation et par niveau
+- figures : protocoles.png, robustesse_<exp>.png, robustesse_comparaison.png,
+              matrice_inter_bases_<groupe>.png, loso.png, pareto_precision_latence.png
 """
 
 from __future__ import annotations
@@ -24,8 +24,21 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-CONFIG_KEYS = ["input", "arch", "split", "augment", "freeze", "epochs", "lr", "dropout", "label_smoothing",
-               "weight_decay", "max_per_class", "img_size"]
+CONFIG_KEYS = [
+    "input", "arch", "split", "augment", "hflip", "freeze", "two_phase_finetune",
+    "selection_metric", "epochs", "lr", "dropout", "label_smoothing",
+    "weight_decay", "max_per_class", "img_size",
+]
+
+
+def _train_label(cfg: dict) -> str:
+    if cfg.get("train"):
+        return "+".join(cfg["train"])
+    if cfg.get("train_domains"):
+        return "+".join(cfg["train_domains"])
+    if cfg.get("manifest"):
+        return "manifest_55_45"
+    return "inconnu"
 
 
 def load_rows(runs: Path):
@@ -34,18 +47,23 @@ def load_rows(runs: Path):
         r = json.loads(path.read_text())
         cfg = r["config"]
         for e in r["evals"]:
-            row = dict(experience=r["name"], dossier=str(path.parent), train="+".join(cfg["train"]))
+            row = dict(experience=r["name"], dossier=str(path.parent), train=_train_label(cfg))
             row.update({k: cfg.get(k) for k in CONFIG_KEYS})
             if cfg.get("input") == "keypoints":
                 row["arch"] = "MLP"
-            row.update(set=e["set"], base=e.get("base"), protocol=e.get("protocol"),
-                       corruption=e.get("corruption") or "", severity=e.get("severity", 0),
-                       accuracy=round(e["accuracy_all"], 4), f1_macro=round(e["f1_macro"], 4),
-                       accuracy_mains_detectees=round(e["accuracy"], 4),
-                       couverture=round(e.get("coverage", 1.0), 4),
-                       detection_main=None if e.get("detection_rate") is None else round(e["detection_rate"], 4),
-                       n=e["n"] + e.get("n_missing", 0), best_epoch=r.get("best_epoch"),
-                       train_min=round(r.get("train_seconds", 0) / 60, 1))
+            row.update(
+                set=e["set"], base=e.get("base"), protocol=e.get("protocol"),
+                corruption=e.get("corruption") or "", severity=e.get("severity", 0),
+                accuracy=round(e["accuracy_all"], 4), f1_macro=round(e["f1_macro"], 4),
+                accuracy_mains_detectees=round(e["accuracy"], 4),
+                couverture=round(e.get("coverage", 1.0), 4),
+                detection_main=None if e.get("detection_rate") is None else round(e["detection_rate"], 4),
+                n=e["n"] + e.get("n_missing", 0), best_epoch=r.get("best_epoch"),
+                params_M=round(r["params_M"], 2) if r.get("params_M") is not None else None,
+                latency_ms_gpu=r.get("latency_ms_gpu"),
+                latency_ms_cpu=r.get("latency_ms_cpu"),
+                train_min=round(r.get("train_seconds", 0) / 60, 1),
+            )
             rows.append(row)
     return rows
 
@@ -156,6 +174,54 @@ def fig_cross_matrix(rows, out):
         plt.close(fig)
 
 
+def fig_pareto(rows, out):
+    """Trace le front de Pareto F1 macro (hors domaine) vs latence médiane (ms, batch_size=1)."""
+    ood = [r for r in rows if r["protocol"] == "autre_base" and "/personne_" not in r["experience"]]
+    if not ood:
+        ood = [r for r in rows if r["protocol"] != "robustesse" and "/personne_" not in r["experience"]]
+    by_exp = defaultdict(list)
+    for r in ood:
+        by_exp[r["experience"]].append(r)
+
+    pts = []
+    for exp, rs in sorted(by_exp.items()):
+        lat = rs[0].get("latency_ms_cpu")
+        lat_label = "Latence médiane CPU (ms, batch=1)"
+        if lat is None:
+            lat = rs[0].get("latency_ms_gpu")
+            lat_label = "Latence médiane GPU (ms, batch=1)"
+        if lat is None:
+            continue
+        f1_mean = float(np.mean([r["f1_macro"] for r in rs]))
+        params = float(rs[0].get("params_M") or 1.0)
+        pts.append((lat, f1_mean, params, f"{exp} ({rs[0]['arch']})", lat_label))
+
+    if len(pts) < 2:
+        return
+    pts.sort(key=lambda t: t[0])
+    pareto = []
+    best_y = -1.0
+    for p in pts:
+        if p[1] > best_y:
+            pareto.append(p)
+            best_y = p[1]
+
+    fig, ax = plt.subplots(figsize=(7.5, 4.8))
+    for lat, f1, params, label, _ in pts:
+        ax.scatter(lat, f1, s=max(40, params * 25), alpha=0.8)
+        ax.annotate(label, (lat, f1), xytext=(5, 4), textcoords="offset points", fontsize=8)
+    ax.plot([p[0] for p in pareto], [p[1] for p in pareto], linestyle="--", color="crimson", label="Front de Pareto")
+    ax.set_xlabel(pts[0][4])
+    ax.set_ylabel("F1 macro moyen (hors domaine)")
+    ax.set_ylim(0, 1.05)
+    ax.grid(True, alpha=0.3)
+    ax.legend(fontsize=8)
+    ax.set_title("Front de Pareto — Précision hors domaine vs Latence")
+    fig.tight_layout()
+    fig.savefig(out / "pareto_precision_latence.png", dpi=130)
+    plt.close(fig)
+
+
 def loso(runs: Path, out: Path):
     summaries = [json.loads(p.read_text()) | {"dossier": str(p.parent)} for p in sorted(runs.rglob("loso_summary.json"))]
     if not summaries:
@@ -189,7 +255,7 @@ def main(runs="runs"):
 
     print_table([r for r in main_rows if "/personne_" not in r["experience"]],
                 ["experience", "input", "arch", "augment", "train", "split", "set", "protocol", "accuracy",
-                 "f1_macro", "detection_main", "train_min"],
+                 "f1_macro", "params_M", "latency_ms_cpu", "train_min"],
                 "Même base et autres bases")
     if rob:
         agg = defaultdict(list)
@@ -207,6 +273,7 @@ def main(runs="runs"):
     fig_protocols(rows, out)
     fig_robustness(rows, out)
     fig_cross_matrix(rows, out)
+    fig_pareto(rows, out)
     print(f"\nTableaux et figures dans {out}/")
 
 

@@ -1,25 +1,13 @@
 """Lancer une expérience complète : entraînement puis toutes les évaluations.
 
-Une expérience =
-  1. une ou plusieurs bases d'entraînement, chacune découpée en train / validation / test ;
-  2. un fine-tuning (ou l'entraînement du réseau sur points clés) ;
-  3. des évaluations, enregistrées dans runs/<nom>/results.json :
-     - sur le test de chaque base d'entraînement   -> protocole « même base » ;
-     - sur ce test dégradé (flou, sombre, ...)      -> robustesse ;
-     - sur des bases jamais vues                    -> protocole « autre base ».
-
 Exemples :
-    # étape 1 : baseline + robustesse
+    # Protocole historique de Marie (100 % rétrocompatible)
     python -m asl.run --name r18_block --train asl_alphabet --split block --corruptions all
 
-    # étape 2 : entraîner sur une base, tester sur les autres
-    python -m asl.run --name r18_cross --train asl_alphabet --eval sign_mnist massey ieee_static asl_hg
-
-    # étape 2 : découpage par personne, une personne en test à tour de rôle
-    python -m asl.run --name r18_loso --train ieee_static --split subject --loso
-
-    # étape 3 : points clés au lieu de l'image
-    python -m asl.run --name kp_cross --input keypoints --train asl_alphabet --eval massey ieee_static
+    # Protocole fusionné multi-domaines (manifeste 55/45, 2 phases, Score 50/50)
+    python -m asl.run --name effnet_fusion --manifest data/dataset_manifest.csv \
+        --arch efficientnet_b0 --augment light --hflip --two-phase-finetune \
+        --selection-metric score_50_50 --precision auto --num-workers 2
 """
 
 from __future__ import annotations
@@ -28,6 +16,7 @@ import argparse
 import csv
 import json
 import time
+from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -36,12 +25,23 @@ from PIL import Image
 from torch.utils.data import DataLoader
 
 from . import corruptions as C
-from .bases import STD_ROOT
-from .data import ImageDataset, KeypointDataset, build_transforms, describe, load_base, persons_of, split, stable_seed
-from .engine import get_device, predict, set_seed, train
+from .bases import BASES, STD_ROOT
+from .data import (
+    ImageDataset,
+    KeypointDataset,
+    build_transforms,
+    describe,
+    load_base,
+    load_manifest,
+    make_weighted_sampler,
+    persons_of,
+    split,
+    stable_seed,
+)
+from .engine import benchmark_latency, get_device, predict, set_seed, train
 from .letters import NUM_CLASSES
 from .metrics import compute_metrics, plot_confusion, plot_curves, save_predictions
-from .models import build_model, count_params
+from .models import ARCHS, build_model, count_params
 
 DEFAULT_EPOCHS = {"image": 5, "crop": 5, "keypoints": 80}
 DEFAULT_LR = {"image": 1e-3, "crop": 1e-3, "keypoints": 3e-3}
@@ -60,11 +60,42 @@ class Logger:
 
 
 # ---------------------------------------------------------------------------
-# Données
+# Données (bases standardisées OU manifeste unifié dataset_manifest.csv)
 # ---------------------------------------------------------------------------
 def gather(args, log):
-    """Charge les bases et fait les découpages. Renvoie train, val, {base: test}, {base: images}."""
-    train, val, tests = [], [], {}
+    """Renvoie train, val, {base: test}, {base: images_autre_base}."""
+    if args.manifest is not None:
+        train_s = load_manifest(
+            args.manifest, splits=["train"], domains=args.train_domains, max_per_class=args.max_per_class
+        )
+        log(f"[manifest train] {describe(train_s)}")
+        try:
+            val_s = load_manifest(args.manifest, splits=["val"], max_per_class=args.eval_max_per_class)
+            log(f"[manifest val]   {describe(val_s)}")
+        except FileNotFoundError:
+            log("[manifest] pas de split 'val' dans le manifeste -> découpage 85/15 sur train.")
+            train_s, val_s, _ = split(train_s, args.split, fractions=(0.85, 0.15, 0.0), seed=args.seed)
+
+        others = {}
+        for split_name in ("test_real", "test_mnist", "test_loso"):
+            try:
+                sp_samples = load_manifest(args.manifest, splits=[split_name], max_per_class=args.eval_max_per_class)
+            except FileNotFoundError:
+                continue
+            by_dom = defaultdict(list)
+            for s in sp_samples:
+                by_dom[s.base].append(s)
+            for dom, items in sorted(by_dom.items()):
+                others[dom] = items
+                log(f"[manifest {split_name} / {dom}] évaluation : {describe(items)}")
+
+        for b in args.eval or []:
+            if b not in others:
+                others[b] = load_base(b, args.std_root, args.eval_max_per_class)
+                log(f"[{b}] évaluation : {describe(others[b])}")
+        return train_s, val_s, {}, others
+
+    train_s, val_s, tests = [], [], {}
     for b in args.train:
         samples = load_base(b, args.std_root, args.max_per_class)
         tr, va, te = split(samples, args.split, seed=args.seed,
@@ -75,8 +106,8 @@ def gather(args, log):
         if args.split == "subject":
             log(f"[{b}] personnes en test : {sorted({s.person for s in te})}, "
                 f"en validation : {sorted({s.person for s in va})}")
-        train += tr
-        val += va
+        train_s += tr
+        val_s += va
         tests[b] = te
     others = {}
     for b in args.eval or []:
@@ -85,7 +116,7 @@ def gather(args, log):
             continue
         others[b] = load_base(b, args.std_root, args.eval_max_per_class)
         log(f"[{b}] évaluation : {describe(others[b])}")
-    return train, val, tests, others
+    return train_s, val_s, tests, others
 
 
 def regular_subset(samples, n):
@@ -99,7 +130,9 @@ class Inputs:
 
     def __init__(self, args, bases):
         self.mode = args.input
-        self.tf_train, self.tf_eval = build_transforms(args.img_size, args.augment)
+        self.tf_train, self.tf_eval = build_transforms(
+            args.img_size, args.augment, pad_to_square=args.pad_to_square, hflip=args.hflip
+        )
         self.feats, self.boxes = {}, {}
         self.detector = None
         self.known = None
@@ -136,10 +169,10 @@ class Inputs:
         if corruption is None:
             self.check(samples)
             feats, boxes = self.feats, self.boxes
-        else:  # image dégradée : il faut refaire la détection de la main sur l'image dégradée
+        else:
             feats, boxes = self._detect(samples, corruption, tag)
         rate = sum(s.key in feats for s in samples) / max(1, len(samples))
-        if self.mode == "crop":  # sans main détectée, on garde l'image entière
+        if self.mode == "crop":
             ds = ImageDataset(samples, self.tf_eval, boxes=boxes, corruption=corruption, corruption_tag=tag)
             return ds, [s.key for s in samples], 0, rate
         ds = KeypointDataset(samples, feats)
@@ -168,7 +201,7 @@ def evaluate_set(model, inputs, samples, name, out, device, args, corruption=Non
     dl = DataLoader(ds, batch_size=args.batch_size * 2, shuffle=False,
                     num_workers=0 if (inputs.mode == "keypoints" or corruption is not None and inputs.mode != "image")
                     else args.workers)
-    y, p, conf, loss = predict(model, dl, device)
+    y, p, conf, loss = predict(model, dl, device, precision=args.precision)
     m = compute_metrics(y, p, n_missing)
     m.update(set=name, loss=loss, detection_rate=rate, **(extra or {}))
     safe = name.replace("/", "__")
@@ -212,8 +245,10 @@ def run_once(args, out: Path) -> dict:
     log(f"=== {args.name} ({out}) — device {device} ===")
 
     train_s, val_s, tests, others = gather(args, log)
-    inputs = Inputs(args, list(args.train) + list(others))
-    inputs.check(train_s + val_s + [s for t in tests.values() for s in t] + [s for o in others.values() for s in o])
+    all_samples = train_s + val_s + [s for t in tests.values() for s in t] + [s for o in others.values() for s in o]
+    all_bases = sorted({s.base for s in all_samples})
+    inputs = Inputs(args, all_bases)
+    inputs.check(all_samples)
     if args.input != "image":
         from .keypoints import detection_rate
         log(f"Main détectée : train {detection_rate(train_s, inputs.feats):.1%}, "
@@ -221,19 +256,49 @@ def run_once(args, out: Path) -> dict:
 
     kw = dict(batch_size=args.batch_size, num_workers=0 if args.input == "keypoints" else args.workers,
               pin_memory=device.type == "cuda")
-    ds_tr = inputs.train_set(train_s, augment=args.augment != "none")
-    dl_tr = DataLoader(ds_tr, shuffle=True, drop_last=len(ds_tr) > 2 * args.batch_size, **kw)
+    ds_tr = inputs.train_set(train_s, augment=(args.augment != "none" or args.hflip))
+    sampler = make_weighted_sampler(train_s) if (args.weighted_sampler and args.input != "keypoints") else None
+    if sampler is not None:
+        log("Échantillonnage pondéré activé (WeightedRandomSampler depuis dataset_manifest.csv).")
+    dl_tr = DataLoader(
+        ds_tr,
+        sampler=sampler,
+        shuffle=(sampler is None),
+        drop_last=len(ds_tr) > 2 * args.batch_size,
+        **kw,
+    )
     dl_va = DataLoader(inputs.train_set(val_s, augment=False), shuffle=False, **kw)
+
+    # Validation séparée synthétique / réel pour Score_50/50 si disponible
+    dl_va_synth, dl_va_real = None, None
+    if args.selection_metric == "score_50_50":
+        val_synth = [s for s in val_s if BASES.get(s.base, {}).get("is_synthetic", False)]
+        val_real = [s for s in val_s if not BASES.get(s.base, {}).get("is_synthetic", False)]
+        if val_synth and val_real:
+            dl_va_synth = DataLoader(inputs.train_set(val_synth, augment=False), shuffle=False, **kw)
+            dl_va_real = DataLoader(inputs.train_set(val_real, augment=False), shuffle=False, **kw)
+            log(f"Validation 50/50 active : {len(val_synth)} synthétiques / {len(val_real)} réelles.")
+        else:
+            log("Validation 50/50 indisponible (besoin de val synthétique + réel) -> repli sur val_f1.")
 
     model = build_model(args.input, args.arch, NUM_CLASSES, pretrained=not args.no_pretrained,
                         dropout=args.dropout, freeze=args.freeze).to(device)
     log(f"Modèle : {args.input} / {args.arch if args.input != 'keypoints' else 'MLP'}, "
         f"{count_params(model) / 1e6:.2f} M paramètres ({count_params(model, True) / 1e6:.2f} M entraînés)")
 
+    label_smoothing = args.label_smoothing
+    if args.two_phase_finetune and label_smoothing == 0.0:
+        label_smoothing = 0.05
+
     t0 = time.time()
-    history, best_epoch, best_val = train(model, dl_tr, dl_va, device, epochs=args.epochs, lr=args.lr,
-                                          weight_decay=args.weight_decay, label_smoothing=args.label_smoothing,
-                                          patience=args.patience, log=log)
+    history, best_epoch, best_val = train(
+        model, dl_tr, dl_va, device,
+        epochs=args.epochs, lr=args.lr, weight_decay=args.weight_decay,
+        label_smoothing=label_smoothing, patience=args.patience, log=log,
+        precision=args.precision, two_phase=args.two_phase_finetune,
+        phase1_epochs=args.phase1_epochs, selection_metric=args.selection_metric,
+        dl_val_synth=dl_va_synth, dl_val_real=dl_va_real,
+    )
     train_time = time.time() - t0
     with open(out / "history.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(history[0]))
@@ -243,6 +308,11 @@ def run_once(args, out: Path) -> dict:
     plot_curves(history, out / "figures" / "courbes.png", title=args.name)
     if args.save_model:
         torch.save({"state_dict": model.state_dict(), "config": cfg}, out / "model.pt")
+
+    latency = {"latency_ms_gpu": None, "latency_ms_cpu": None}
+    if args.measure_latency:
+        latency = benchmark_latency(model, args.input, args.img_size, device, precision=args.precision)
+        log(f"Latence médiane (bs=1) : GPU={latency['latency_ms_gpu']} ms | CPU={latency['latency_ms_cpu']} ms")
 
     evals = []
     protocol = {"random": "meme_base_aleatoire", "block": "meme_base_blocs",
@@ -260,12 +330,28 @@ def run_once(args, out: Path) -> dict:
             + (f", main détectée {m['detection_rate']:.1%}" if m["detection_rate"] is not None else ""))
         evals.append(m)
     if args.corruptions and args.corruptions != ["none"]:
-        b0 = args.train[0]
-        evals += run_corruptions(model, inputs, tests[b0], b0, out, device, args, log)
+        if tests:
+            b0 = args.train[0]
+            corr_samples = tests[b0]
+        elif others:
+            b0 = "asl_letters_test" if "asl_letters_test" in others else next(iter(others))
+            corr_samples = others[b0]
+        else:
+            b0, corr_samples = None, []
+        if corr_samples:
+            evals += run_corruptions(model, inputs, corr_samples, b0, out, device, args, log)
 
-    results = dict(name=args.name, config=cfg, best_epoch=best_epoch, best_val_acc=best_val,
-                   train_seconds=train_time, n_train=len(train_s), n_val=len(val_s),
-                   params_M=count_params(model) / 1e6, evals=evals)
+    best_val_acc = max((h["val_acc"] for h in history), default=0.0)
+    results = dict(
+        name=args.name, config=cfg, best_epoch=best_epoch,
+        best_val_acc=best_val_acc, best_val_score=best_val,
+        selection_metric=args.selection_metric,
+        train_seconds=train_time, n_train=len(train_s), n_val=len(val_s),
+        params_M=count_params(model) / 1e6,
+        latency_ms_gpu=latency["latency_ms_gpu"],
+        latency_ms_cpu=latency["latency_ms_cpu"],
+        evals=evals,
+    )
     (out / "results.json").write_text(json.dumps(results, indent=2, ensure_ascii=False))
     log(f"Résultats : {out / 'results.json'}")
     return results
@@ -302,17 +388,26 @@ def run_loso(args, out: Path):
 def parse_args(argv=None):
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("--name", required=True, help="nom de l'expérience (dossier dans runs/)")
-    a.add_argument("--train", nargs="+", required=True, help="base(s) d'entraînement")
+    a.add_argument("--train", nargs="*", default=[], help="base(s) d'entraînement (ou utiliser --manifest)")
+    a.add_argument("--manifest", type=Path, default=None, help="chemin vers dataset_manifest.csv")
+    a.add_argument("--train-domains", nargs="*", default=None, help="domaines gardés dans train du manifeste")
     a.add_argument("--eval", nargs="*", default=[], help="bases jamais vues, évaluées en entier")
     a.add_argument("--split", default="block", choices=["random", "block", "subject"])
     a.add_argument("--test-persons", nargs="*", default=None)
     a.add_argument("--val-persons", nargs="*", default=None)
     a.add_argument("--loso", action="store_true", help="une personne en test à tour de rôle")
     a.add_argument("--input", default="image", choices=["image", "crop", "keypoints"])
-    a.add_argument("--arch", default="resnet18", choices=["resnet18", "mobilenet_v3_small", "mobilenet_v3_large"])
+    a.add_argument("--arch", default="resnet18", choices=list(ARCHS))
     a.add_argument("--freeze", action="store_true", help="n'entraîner que la dernière couche")
+    a.add_argument("--two-phase-finetune", action="store_true", help="Phase 1 gelée puis Phase 2 dégelée")
+    a.add_argument("--phase1-epochs", type=int, default=2)
     a.add_argument("--no-pretrained", action="store_true")
     a.add_argument("--augment", default="none", choices=["none", "light", "strong"])
+    a.add_argument("--hflip", action="store_true", help="active RandomHorizontalFlip(p=0.5) en train")
+    a.add_argument("--no-pad-to-square", dest="pad_to_square", action="store_false", default=True)
+    a.add_argument("--no-weighted-sampler", dest="weighted_sampler", action="store_false", default=True)
+    a.add_argument("--selection-metric", default="val_acc", choices=["val_acc", "val_f1", "score_50_50"])
+    a.add_argument("--precision", default="auto", choices=["auto", "bf16", "fp16", "fp32"])
     a.add_argument("--epochs", type=int, default=None)
     a.add_argument("--lr", type=float, default=None)
     a.add_argument("--batch-size", type=int, default=None)
@@ -328,11 +423,14 @@ def parse_args(argv=None):
     a.add_argument("--severities", nargs="*", type=int, default=[1, 3, 5])
     a.add_argument("--corruption-max-images", type=int, default=1200)
     a.add_argument("--no-save-model", dest="save_model", action="store_false")
+    a.add_argument("--no-latency", dest="measure_latency", action="store_false", default=True)
     a.add_argument("--std-root", type=Path, default=STD_ROOT)
     a.add_argument("--out-dir", type=Path, default=Path("runs"))
-    a.add_argument("--workers", type=int, default=2)
+    a.add_argument("--workers", "--num-workers", dest="workers", type=int, default=2)
     a.add_argument("--seed", type=int, default=0)
     args = a.parse_args(argv)
+    if not args.train and args.manifest is None:
+        a.error("Précisez --train <base(s)> ou --manifest <dataset_manifest.csv>.")
     args.epochs = args.epochs or DEFAULT_EPOCHS[args.input]
     args.lr = args.lr or DEFAULT_LR[args.input]
     args.batch_size = args.batch_size or DEFAULT_BATCH[args.input]

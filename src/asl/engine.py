@@ -1,4 +1,4 @@
-"""Boucle d'entraînement et prédiction (communes à tous les modèles)."""
+"""Boucle d'entraînement, prédiction, sélection 50/50 et benchmark de latence."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ import time
 import numpy as np
 import torch
 import torch.nn as nn
+
+from .models import CustomASLCNN, KeypointMLP, set_backbone_trainable
 
 
 def set_seed(seed: int):
@@ -25,15 +27,47 @@ def get_device():
     return torch.device("cpu")
 
 
+def resolve_amp(device: torch.device, precision: str = "auto"):
+    """Renvoie (autocast_enabled, dtype, use_grad_scaler) adapté au matériel (RTX 50 vs T4 vs CPU)."""
+    if device.type != "cuda" or precision == "fp32":
+        return False, torch.float32, False
+    if precision == "bf16":
+        if torch.cuda.is_bf16_supported():
+            return True, torch.bfloat16, False
+        return True, torch.float16, True
+    if precision == "fp16":
+        return True, torch.float16, True
+    # Mode "auto" : bfloat16 si supporté (RTX série 50), sinon float16 (Colab T4)
+    if torch.cuda.is_bf16_supported():
+        return True, torch.bfloat16, False
+    return True, torch.float16, True
+
+
+def compute_macro_f1(y_true: np.ndarray, y_pred: np.ndarray) -> float:
+    """F1 macro rapide sans dépendance supplémentaire."""
+    if len(y_true) == 0:
+        return 0.0
+    classes = np.unique(np.concatenate([y_true, y_pred]))
+    f1s = []
+    for c in classes:
+        tp = int(np.sum((y_true == c) & (y_pred == c)))
+        fp = int(np.sum((y_true != c) & (y_pred == c)))
+        fn = int(np.sum((y_true == c) & (y_pred != c)))
+        denom = 2 * tp + fp + fn
+        f1s.append((2.0 * tp / denom) if denom > 0 else 0.0)
+    return float(np.mean(f1s)) if f1s else 0.0
+
+
 @torch.no_grad()
-def predict(model, loader, device):
+def predict(model, loader, device, precision: str = "auto"):
     """Renvoie (vraies étiquettes, prédictions, confiance de la prédiction, perte moyenne)."""
     model.eval()
+    amp_enabled, amp_dtype, _ = resolve_amp(device, precision)
     ys, ps, cs, loss_sum, n = [], [], [], 0.0, 0
     crit = nn.CrossEntropyLoss(reduction="sum")
     for x, y in loader:
         x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
-        with torch.autocast(device.type, enabled=device.type == "cuda"):
+        with torch.autocast(device.type, dtype=amp_dtype, enabled=amp_enabled):
             logits = model(x)
         logits = logits.float()
         loss_sum += crit(logits, y).item()
@@ -46,58 +80,191 @@ def predict(model, loader, device):
     return torch.cat(ys).numpy(), torch.cat(ps).numpy(), torch.cat(cs).numpy(), loss_sum / n
 
 
-def train(model, dl_train, dl_val, device, epochs=5, lr=1e-3, weight_decay=1e-4, label_smoothing=0.0,
-          patience=3, checkpoint=None, log=print):
-    """Entraîne avec AdamW et un taux d'apprentissage « one-cycle ».
+@torch.no_grad()
+def benchmark_latency(model, input_mode: str, img_size: int, device: torch.device,
+                      precision: str = "auto", warmup: int = 3, runs: int = 15) -> dict:
+    """Mesure la latence médiane d'inférence (batch_size=1) sur GPU (si dispo) et CPU en ms."""
+    model.eval()
+    shape = (1, 63) if input_mode == "keypoints" else (1, 3, img_size, img_size)
+    out = {"latency_ms_gpu": None, "latency_ms_cpu": None}
 
-    Le meilleur epoch est choisi sur la validation ; ses poids sont rechargés à la fin.
-    Le test n'intervient jamais ici.
-    """
+    if device.type == "cuda":
+        amp_enabled, amp_dtype, _ = resolve_amp(device, precision)
+        x = torch.randn(shape, device=device)
+        for _ in range(warmup):
+            with torch.autocast("cuda", dtype=amp_dtype, enabled=amp_enabled):
+                _ = model(x)
+        torch.cuda.synchronize()
+        times = []
+        for _ in range(runs):
+            t0 = time.perf_counter()
+            with torch.autocast("cuda", dtype=amp_dtype, enabled=amp_enabled):
+                _ = model(x)
+            torch.cuda.synchronize()
+            times.append((time.perf_counter() - t0) * 1000.0)
+        out["latency_ms_gpu"] = round(float(np.median(times)), 3)
+
+    orig_device = next(model.parameters()).device
+    model.to("cpu")
+    x_cpu = torch.randn(shape)
+    for _ in range(warmup):
+        _ = model(x_cpu)
+    times_cpu = []
+    for _ in range(runs):
+        t0 = time.perf_counter()
+        _ = model(x_cpu)
+        times_cpu.append((time.perf_counter() - t0) * 1000.0)
+    out["latency_ms_cpu"] = round(float(np.median(times_cpu)), 3)
+    model.to(orig_device)
+    return out
+
+
+def _eval_validation(model, dl_val, device, precision: str, selection_metric: str,
+                     dl_val_synth=None, dl_val_real=None):
+    yv, pv, _, val_loss = predict(model, dl_val, device, precision=precision)
+    val_acc = float((yv == pv).mean()) if len(yv) else 0.0
+    val_f1 = compute_macro_f1(yv, pv)
+
+    f1_synth, f1_real, score_50_50 = None, None, None
+    if dl_val_synth is not None and dl_val_real is not None:
+        ys, ps, _, _ = predict(model, dl_val_synth, device, precision=precision)
+        yr, pr, _, _ = predict(model, dl_val_real, device, precision=precision)
+        f1_synth = compute_macro_f1(ys, ps)
+        f1_real = compute_macro_f1(yr, pr)
+        score_50_50 = 0.5 * f1_synth + 0.5 * f1_real
+
+    if selection_metric == "score_50_50" and score_50_50 is not None:
+        score = score_50_50
+    elif selection_metric in ("val_f1", "score_50_50"):
+        score = val_f1
+    else:
+        score = val_acc
+
+    return dict(
+        val_loss=val_loss,
+        val_acc=val_acc,
+        val_f1=val_f1,
+        val_f1_synth=f1_synth if f1_synth is not None else -1.0,
+        val_f1_real=f1_real if f1_real is not None else -1.0,
+        val_score=score,
+    )
+
+
+def _run_phase(model, dl_train, dl_val, device, phase_id: int, start_epoch: int, num_epochs: int,
+               lr: float, weight_decay: float, label_smoothing: float, patience: int,
+               precision: str, selection_metric: str, dl_val_synth, dl_val_real,
+               best_score: float, best_state, checkpoint, log):
+    amp_enabled, amp_dtype, use_scaler = resolve_amp(device, precision)
     crit = nn.CrossEntropyLoss(label_smoothing=label_smoothing)
     params = [p for p in model.parameters() if p.requires_grad]
     opt = torch.optim.AdamW(params, lr=lr, weight_decay=weight_decay)
-    if len(dl_train) == 0:
-        raise ValueError("Jeu d'entraînement vide (ou plus petit qu'un batch) : réduisez --batch-size.")
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=max(20, epochs * len(dl_train)),
-                                                pct_start=0.1)
-    scaler = torch.amp.GradScaler(enabled=device.type == "cuda")
+    sched = torch.optim.lr_scheduler.OneCycleLR(
+        opt, max_lr=lr, total_steps=max(20, num_epochs * len(dl_train)), pct_start=0.1
+    )
+    scaler = torch.amp.GradScaler(device.type, enabled=use_scaler) if device.type == "cuda" else torch.amp.GradScaler(enabled=False)
 
-    history, best_acc, best_state, bad = [], -1.0, None, 0
-    for epoch in range(1, epochs + 1):
+    history, bad = [], 0
+    for local_ep in range(num_epochs):
+        epoch = start_epoch + local_ep
         t0 = time.time()
         model.train()
         loss_sum, correct, n = 0.0, 0, 0
         for x, y in dl_train:
             x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
             opt.zero_grad(set_to_none=True)
-            with torch.autocast(device.type, enabled=device.type == "cuda"):
+            with torch.autocast(device.type, dtype=amp_dtype, enabled=amp_enabled):
                 logits = model(x)
                 loss = crit(logits, y)
-            scaler.scale(loss).backward()
-            scaler.step(opt)
-            scaler.update()
+            if use_scaler:
+                scaler.scale(loss).backward()
+                scaler.step(opt)
+                scaler.update()
+            else:
+                loss.backward()
+                opt.step()
             sched.step()
             loss_sum += loss.item() * y.numel()
             correct += (logits.argmax(1) == y).sum().item()
             n += y.numel()
-        yv, pv, _, val_loss = predict(model, dl_val, device)
-        val_acc = float((yv == pv).mean()) if len(yv) else 0.0
-        h = dict(epoch=epoch, train_loss=loss_sum / max(1, n), train_acc=correct / max(1, n),
-                 val_loss=val_loss, val_acc=val_acc, seconds=time.time() - t0)
+
+        val_m = _eval_validation(model, dl_val, device, precision, selection_metric, dl_val_synth, dl_val_real)
+        h = dict(
+            epoch=epoch,
+            phase=phase_id,
+            train_loss=loss_sum / max(1, n),
+            train_acc=correct / max(1, n),
+            val_loss=val_m["val_loss"],
+            val_acc=val_m["val_acc"],
+            val_f1=val_m["val_f1"],
+            val_score=val_m["val_score"],
+            seconds=time.time() - t0,
+        )
         history.append(h)
-        log(f"epoch {epoch:3d}  train perte {h['train_loss']:.4f} acc {h['train_acc']:.4f}  "
-            f"val perte {val_loss:.4f} acc {val_acc:.4f}  ({h['seconds']:.0f} s)")
-        if val_acc > best_acc:
-            best_acc, bad = val_acc, 0
+
+        extra = ""
+        if selection_metric == "score_50_50" and val_m["val_f1_real"] >= 0:
+            extra = (f" | F1_synth {val_m['val_f1_synth']:.4f} F1_real {val_m['val_f1_real']:.4f} "
+                     f"score_50/50 {val_m['val_score']:.4f}")
+        elif selection_metric == "val_f1":
+            extra = f" | val F1 {val_m['val_f1']:.4f}"
+        log(f"epoch {epoch:3d} [P{phase_id}]  train perte {h['train_loss']:.4f} acc {h['train_acc']:.4f}  "
+            f"val perte {h['val_loss']:.4f} acc {h['val_acc']:.4f}{extra}  ({h['seconds']:.0f} s)")
+
+        if val_m["val_score"] > best_score:
+            best_score, bad = val_m["val_score"], 0
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
             if checkpoint:
                 torch.save(best_state, checkpoint)
         else:
             bad += 1
             if patience and bad >= patience:
-                log("Arrêt anticipé : pas d'amélioration sur la validation.")
+                log(f"Arrêt anticipé (Phase {phase_id}) : pas d'amélioration sur {selection_metric}.")
                 break
+    return history, best_score, best_state
+
+
+def train(model, dl_train, dl_val, device, epochs=5, lr=1e-3, weight_decay=1e-4, label_smoothing=0.0,
+          patience=3, checkpoint=None, log=print, precision: str = "auto",
+          two_phase: bool = False, phase1_epochs: int = 2,
+          selection_metric: str = "val_acc", dl_val_synth=None, dl_val_real=None):
+    """Entraîne avec AdamW + OneCycleLR (1 phase classique ou 2 phases gel -> dégel)."""
+    if len(dl_train) == 0:
+        raise ValueError("Jeu d'entraînement vide (ou plus petit qu'un batch) : réduisez --batch-size.")
+
+    amp_enabled, amp_dtype, _ = resolve_amp(device, precision)
+    log(f"Précision : {precision} -> autocast={amp_enabled} ({amp_dtype}) | métrique sélection : {selection_metric}")
+
+    history, best_score, best_state = [], -1.0, None
+    can_two_phase = two_phase and epochs >= 2 and not isinstance(model, (CustomASLCNN, KeypointMLP))
+
+    if can_two_phase:
+        ep1 = min(max(1, phase1_epochs), epochs - 1)
+        ep2 = epochs - ep1
+        log(f"Phase 1 ({ep1} époques) : backbone gelé, lr={lr:.1e}, label_smoothing={label_smoothing}")
+        set_backbone_trainable(model, False)
+        h1, best_score, best_state = _run_phase(
+            model, dl_train, dl_val, device, 1, 1, ep1, lr, weight_decay, label_smoothing,
+            0, precision, selection_metric, dl_val_synth, dl_val_real, best_score, best_state, checkpoint, log,
+        )
+        history.extend(h1)
+
+        lr2 = lr * 0.1
+        log(f"Phase 2 ({ep2} époques) : dégel complet, lr={lr2:.1e}, label_smoothing={label_smoothing}")
+        set_backbone_trainable(model, True)
+        h2, best_score, best_state = _run_phase(
+            model, dl_train, dl_val, device, 2, len(history) + 1, ep2, lr2, weight_decay, label_smoothing,
+            patience, precision, selection_metric, dl_val_synth, dl_val_real, best_score, best_state, checkpoint, log,
+        )
+        history.extend(h2)
+    else:
+        h1, best_score, best_state = _run_phase(
+            model, dl_train, dl_val, device, 1, 1, epochs, lr, weight_decay, label_smoothing,
+            patience, precision, selection_metric, dl_val_synth, dl_val_real, best_score, best_state, checkpoint, log,
+        )
+        history.extend(h1)
+
     if best_state is not None:
         model.load_state_dict(best_state)
-    best_epoch = max(history, key=lambda h: h["val_acc"])["epoch"] if history else 0
-    return history, best_epoch, best_acc
+    best_row = max(history, key=lambda h: h["val_score"]) if history else None
+    best_epoch = best_row["epoch"] if best_row else 0
+    return history, best_epoch, best_score
