@@ -1,4 +1,4 @@
-"""Modèles : CNN légers pré-entraînés sur ImageNet, CNN from scratch et MLP sur points clés."""
+"""Modèles : CNN légers pré-entraînés sur ImageNet, ViT/DINOv2, CNN from scratch et MLP sur points clés."""
 
 from __future__ import annotations
 
@@ -13,6 +13,8 @@ ARCHS = {
     "convnext_tiny": (models.convnext_tiny, models.ConvNeXt_Tiny_Weights.IMAGENET1K_V1),
     "custom_cnn": (None, None),
     "vit_tiny": (None, None),
+    "dinov2_vits14": (None, None),
+    "dinov2_vits14_mlp": (None, None),
 }
 
 
@@ -93,10 +95,38 @@ def set_backbone_trainable(model: nn.Module, trainable: bool):
             p.requires_grad = True
 
 
-def build_cnn(name: str, num_classes: int, pretrained: bool = True, dropout: float = 0.2, freeze: bool = False):
-    """Construit un CNN (pré-entraîné ou from scratch) avec `num_classes` sorties.
+def _build_dinov2(num_classes: int, pretrained: bool, dropout: float, freeze: bool, mlp_head: bool):
+    try:
+        import timm
+    except ImportError as exc:
+        raise ImportError("Pour utiliser DINOv2, installez timm : pip install timm") from exc
 
-    freeze=True : seule la tête de classification est entraînée (Phase A ou transfer learning).
+    kwargs = dict(pretrained=pretrained, num_classes=num_classes, drop_rate=dropout, img_size=224)
+    try:
+        model = timm.create_model("vit_small_patch14_dinov2.lvd142m", dynamic_img_size=True, **kwargs)
+    except TypeError:
+        model = timm.create_model("vit_small_patch14_dinov2.lvd142m", **kwargs)
+
+    if mlp_head:
+        in_features = model.head.in_features
+        model.head = nn.Sequential(
+            nn.LayerNorm(in_features),
+            nn.Dropout(dropout),
+            nn.Linear(in_features, 256),
+            nn.GELU(),
+            nn.Dropout(dropout * 0.5),
+            nn.Linear(256, num_classes),
+        )
+
+    if freeze:
+        set_backbone_trainable(model, False)
+    return model
+
+
+def build_cnn(name: str, num_classes: int, pretrained: bool = True, dropout: float = 0.2, freeze: bool = False):
+    """Construit un modèle vision (CNN, ViT ou DINOv2) avec `num_classes` sorties.
+
+    freeze=True : seule la tête de classification est entraînée.
     """
     if name not in ARCHS:
         raise ValueError(f"architecture inconnue : {name} (choix : {list(ARCHS)})")
@@ -118,6 +148,15 @@ def build_cnn(name: str, num_classes: int, pretrained: bool = True, dropout: flo
         if freeze:
             set_backbone_trainable(model, False)
         return model
+
+    if name in ("dinov2_vits14", "dinov2_vits14_mlp"):
+        return _build_dinov2(
+            num_classes=num_classes,
+            pretrained=pretrained,
+            dropout=dropout,
+            freeze=freeze,
+            mlp_head=(name == "dinov2_vits14_mlp"),
+        )
 
     ctor, weights = ARCHS[name]
     model = ctor(weights=weights if pretrained else None)
@@ -145,10 +184,11 @@ def build_cnn(name: str, num_classes: int, pretrained: bool = True, dropout: flo
 
 
 class KeypointMLP(nn.Module):
-    """Perceptron multicouche : 63 coordonnées -> 24 lettres."""
+    """Perceptron multicouche sur landmarks MediaPipe -> 24 lettres."""
 
     def __init__(self, num_classes: int, in_features: int = 63, hidden: int = 256, dropout: float = 0.3):
         super().__init__()
+        self.in_dim = in_features
         self.net = nn.Sequential(
             nn.Linear(in_features, hidden), nn.BatchNorm1d(hidden), nn.ReLU(), nn.Dropout(dropout),
             nn.Linear(hidden, hidden), nn.BatchNorm1d(hidden), nn.ReLU(), nn.Dropout(dropout),

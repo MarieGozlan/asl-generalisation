@@ -9,7 +9,10 @@ import numpy as np
 import torch
 import torch.nn as nn
 
+from .letters import STATIC_LETTERS
 from .models import CustomASLCNN, KeypointMLP, set_backbone_trainable
+
+NUM_CLASSES = len(STATIC_LETTERS)
 
 
 def set_seed(seed: int):
@@ -43,19 +46,39 @@ def resolve_amp(device: torch.device, precision: str = "auto"):
     return True, torch.float16, True
 
 
-def compute_macro_f1(y_true: np.ndarray, y_pred: np.ndarray) -> float:
-    """F1 macro rapide sans dépendance supplémentaire."""
+def compute_macro_f1(y_true: np.ndarray, y_pred: np.ndarray, num_classes: int = NUM_CLASSES) -> float:
+    """F1 macro sur un ensemble fixe de classes (24 lettres statiques par défaut)."""
     if len(y_true) == 0:
         return 0.0
-    classes = np.unique(np.concatenate([y_true, y_pred]))
     f1s = []
-    for c in classes:
+    for c in range(num_classes):
         tp = int(np.sum((y_true == c) & (y_pred == c)))
         fp = int(np.sum((y_true != c) & (y_pred == c)))
         fn = int(np.sum((y_true == c) & (y_pred != c)))
         denom = 2 * tp + fp + fn
         f1s.append((2.0 * tp / denom) if denom > 0 else 0.0)
-    return float(np.mean(f1s)) if f1s else 0.0
+    return float(np.mean(f1s))
+
+
+@torch.no_grad()
+def predict_proba(model, loader, device, precision: str = "auto"):
+    """Renvoie (vraies étiquettes, matrice de probabilités [N, C], perte moyenne)."""
+    model.eval()
+    amp_enabled, amp_dtype, _ = resolve_amp(device, precision)
+    ys, probs, loss_sum, n = [], [], 0.0, 0
+    crit = nn.CrossEntropyLoss(reduction="sum")
+    for x, y in loader:
+        x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
+        with torch.autocast(device.type, dtype=amp_dtype, enabled=amp_enabled):
+            logits = model(x)
+        logits = logits.float()
+        loss_sum += crit(logits, y).item()
+        n += y.numel()
+        ys.append(y.cpu())
+        probs.append(logits.softmax(1).cpu())
+    if n == 0:
+        return np.array([], int), np.empty((0, NUM_CLASSES), dtype=np.float32), 0.0
+    return torch.cat(ys).numpy(), torch.cat(probs).numpy(), loss_sum / n
 
 
 @torch.no_grad()
@@ -80,12 +103,25 @@ def predict(model, loader, device, precision: str = "auto"):
     return torch.cat(ys).numpy(), torch.cat(ps).numpy(), torch.cat(cs).numpy(), loss_sum / n
 
 
+def _infer_keypoint_dim(model, default: int = 63) -> int:
+    """Détecte dynamiquement la dimension d'entrée d'un MLP keypoints (63 ou enrichi)."""
+    if hasattr(model, "in_dim"):
+        return int(model.in_dim)
+    for m in model.modules():
+        if isinstance(m, nn.Linear):
+            return int(m.in_features)
+    return default
+
+
 @torch.no_grad()
 def benchmark_latency(model, input_mode: str, img_size: int, device: torch.device,
                       precision: str = "auto", warmup: int = 20, runs: int = 100) -> dict:
     """Mesure la latence médiane d'inférence (batch_size=1) sur GPU (si dispo) et CPU en ms."""
     model.eval()
-    shape = (1, 63) if input_mode == "keypoints" else (1, 3, img_size, img_size)
+    if input_mode == "keypoints":
+        shape = (1, _infer_keypoint_dim(model))
+    else:
+        shape = (1, 3, img_size, img_size)
     out = {"latency_ms_gpu": None, "latency_ms_cpu": None}
 
     if device.type == "cuda":
@@ -158,10 +194,21 @@ def _run_phase(model, dl_train, dl_val, device, phase_id: int, start_epoch: int,
     crit = nn.CrossEntropyLoss(label_smoothing=label_smoothing)
     params = [p for p in model.parameters() if p.requires_grad]
     opt = torch.optim.AdamW(params, lr=lr, weight_decay=weight_decay)
-    sched = torch.optim.lr_scheduler.OneCycleLR(
-        opt, max_lr=lr, total_steps=max(20, num_epochs * len(dl_train)), pct_start=0.1
+
+    total_steps = num_epochs * len(dl_train)
+    if total_steps >= 2:
+        pct_start = 0.1 if total_steps >= 10 else (1.0 / total_steps)
+        sched = torch.optim.lr_scheduler.OneCycleLR(
+            opt, max_lr=lr, total_steps=total_steps, pct_start=pct_start
+        )
+    else:
+        sched = None
+
+    scaler = (
+        torch.amp.GradScaler(device.type, enabled=use_scaler)
+        if device.type == "cuda"
+        else torch.amp.GradScaler(enabled=False)
     )
-    scaler = torch.amp.GradScaler(device.type, enabled=use_scaler) if device.type == "cuda" else torch.amp.GradScaler(enabled=False)
 
     history, bad = [], 0
     for local_ep in range(num_epochs):
@@ -169,7 +216,7 @@ def _run_phase(model, dl_train, dl_val, device, phase_id: int, start_epoch: int,
         t0 = time.time()
         model.train()
         for m in model.modules():
-            if isinstance(m, nn.BatchNorm2d) and m.weight is not None and not m.weight.requires_grad:
+            if isinstance(m, (nn.BatchNorm1d, nn.BatchNorm2d)) and m.weight is not None and not m.weight.requires_grad:
                 m.eval()
         loss_sum, correct, n = 0.0, 0, 0
         for x, y in dl_train:
@@ -185,13 +232,13 @@ def _run_phase(model, dl_train, dl_val, device, phase_id: int, start_epoch: int,
                 scale_before = scaler.get_scale()
                 scaler.step(opt)
                 scaler.update()
-                if scaler.get_scale() >= scale_before and sched.last_epoch + 1 < sched.total_steps:
+                if sched is not None and scaler.get_scale() >= scale_before and sched.last_epoch + 1 < sched.total_steps:
                     sched.step()
             else:
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(params, 1.0)
                 opt.step()
-                if sched.last_epoch + 1 < sched.total_steps:
+                if sched is not None and sched.last_epoch + 1 < sched.total_steps:
                     sched.step()
             loss_sum += loss.item() * y.numel()
             correct += (logits.argmax(1) == y).sum().item()
@@ -236,8 +283,9 @@ def _run_phase(model, dl_train, dl_val, device, phase_id: int, start_epoch: int,
 def train(model, dl_train, dl_val, device, epochs=5, lr=1e-3, weight_decay=1e-4, label_smoothing=0.0,
           patience=3, checkpoint=None, log=print, precision: str = "auto",
           two_phase: bool = False, phase1_epochs: int = 2,
-          selection_metric: str = "val_acc", dl_val_synth=None, dl_val_real=None):
-    """Entraîne avec AdamW + OneCycleLR (1 phase classique ou 2 phases gel -> dégel)."""
+          selection_metric: str = "val_acc", dl_val_synth=None, dl_val_real=None,
+          freeze_backbone: bool = False):
+    """Entraîne avec AdamW + OneCycleLR (1 phase classique, backbone gelé, ou 2 phases gel -> dégel)."""
     if len(dl_train) == 0:
         raise ValueError("Jeu d'entraînement vide (ou plus petit qu'un batch) : réduisez --batch-size.")
 
@@ -247,9 +295,18 @@ def train(model, dl_train, dl_val, device, epochs=5, lr=1e-3, weight_decay=1e-4,
         log("[AVERTISSEMENT] score_50_50 demandé sans val réelle+synthétique -> repli sur val_f1.")
 
     history, best_score, best_state = [], -1.0, None
-    can_two_phase = two_phase and epochs >= 2 and not isinstance(model, (CustomASLCNN, KeypointMLP))
+    has_backbone = not isinstance(model, (CustomASLCNN, KeypointMLP))
+    can_two_phase = two_phase and (not freeze_backbone) and epochs >= 2 and has_backbone
 
-    if can_two_phase:
+    if freeze_backbone and has_backbone:
+        log(f"Mode backbone gelé ({epochs} époques) : seule la tête est apprise, lr={lr:.1e}")
+        set_backbone_trainable(model, False)
+        h1, best_score, best_state = _run_phase(
+            model, dl_train, dl_val, device, 1, 1, epochs, lr, weight_decay, label_smoothing,
+            patience, precision, selection_metric, dl_val_synth, dl_val_real, best_score, best_state, checkpoint, log,
+        )
+        history.extend(h1)
+    elif can_two_phase:
         ep1 = min(max(1, phase1_epochs), epochs - 1)
         ep2 = epochs - ep1
         log(f"Phase 1 ({ep1} époques) : backbone gelé, lr={lr:.1e}, label_smoothing={label_smoothing}")

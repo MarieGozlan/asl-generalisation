@@ -12,8 +12,10 @@ même format :
   fournit, sinon "inconnu". Il sert au découpage par personne.
 
 Les images ne sont pas copiées : on crée des liens symboliques vers les
-fichiers téléchargés (sauf Sign Language MNIST, écrit en PNG, et les bases COCO
-recadrées en JPG avec marge).
+fichiers téléchargés (avec repli automatique sous Windows), sauf :
+- Sign Language MNIST (écrit en PNG, split test seul par défaut),
+- les bases COCO (recadrées en JPG avec marge),
+- les bases lourdes avec `max_size` (pré-redimensionnées en JPG pour accélérer Colab).
 
 Utilisation :
     python -m asl.bases download asl_alphabet          # bases Kaggle
@@ -40,6 +42,7 @@ from .letters import LETTER_TO_IDX, STATIC_LETTERS, normalize
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DATA_ROOT = Path(os.environ.get("ASL_DATA", PROJECT_ROOT / "data"))
+CACHE_ROOT = Path(os.environ.get("ASL_CACHE", DATA_ROOT / "cache"))
 RAW_ROOT = DATA_ROOT / "raw"
 STD_ROOT = DATA_ROOT / "std"
 IMG_EXT = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
@@ -52,6 +55,8 @@ IMG_EXT = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 #   person_regex: regex avec un groupe (?P<person>...) appliquée au nom de fichier
 #   include     : sous-chaîne qui doit figurer dans le chemin (optionnel)
 #   exclude     : sous-chaînes qui excluent un chemin (insensible à la casse)
+#   max_size    : côté max (px) pour pré-redimensionner les grosses images (optionnel)
+#   mnist_splits: splits CSV retenus pour sign_mnist (par défaut ["test"])
 #   default_split / is_synthetic : métadonnées pour dataset_manifest.csv
 # ---------------------------------------------------------------------------
 BASES = {
@@ -81,15 +86,17 @@ BASES = {
         kaggle="lexset/synthetic-asl-alphabet",
         source="https://www.kaggle.com/datasets/lexset/synthetic-asl-alphabet",
         label_from="folder", include="Train_Alphabet", person_regex=None,
+        max_size=256,
         default_split="train", is_synthetic=True,
-        note="Lexset Synthetic ASL (Train_Alphabet, rendu 3D varié 512x512).",
+        note="Lexset Synthetic ASL (Train_Alphabet, pré-redimensionné en 256x256).",
     ),
     "synthetic_asl_test": dict(
         kaggle="lexset/synthetic-asl-alphabet",
         source="https://www.kaggle.com/datasets/lexset/synthetic-asl-alphabet",
         label_from="folder", include="Test_Alphabet", person_regex=None,
+        max_size=256,
         default_split="val", is_synthetic=True,
-        note="Lexset Synthetic ASL (Test_Alphabet, utilisé en validation 50/50).",
+        note="Lexset Synthetic ASL (Test_Alphabet, pré-redimensionné en 256x256, val 50/50).",
     ),
     "asl_letters_valid": dict(
         kaggle=None,
@@ -109,8 +116,9 @@ BASES = {
         kaggle="datamunge/sign-language-mnist",
         source="https://www.kaggle.com/datasets/datamunge/sign-language-mnist",
         label_from="csv", person_regex=None,
+        mnist_splits=["test"],
         default_split="test_mnist", is_synthetic=False,
-        note="34 627 images 28x28 en niveaux de gris, générées à partir de 1 704 photos.",
+        note="Split test uniquement (~7 172 images 28x28 en niveaux de gris).",
     ),
     "massey": dict(
         kaggle=None,
@@ -137,7 +145,7 @@ BASES = {
         label_from="folder", person_regex=r"(?P<person>P\d+)_",
         exclude=["MediaPipe", "Processed"],
         default_split="test_loso", is_synthetic=False,
-        note="36 000 images (A-Z, 0-9), environ 10 personnes ; identifiant de personne à vérifier.",
+        note="36 000 images (A-Z, 0-9), 10 personnes (P1-P10).",
     ),
 }
 
@@ -163,6 +171,33 @@ def _safe(s: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", s).strip("-")
 
 
+def _link_or_copy(src: Path, dst: Path) -> None:
+    """Crée un lien symbolique, avec repli vers lien dur puis copie (utile sous Windows)."""
+    if dst.exists():
+        return
+    try:
+        os.symlink(src, dst)
+    except OSError:
+        try:
+            os.link(src, dst)
+        except OSError:
+            shutil.copy2(src, dst)
+
+
+def _save_resized(src: Path, dst: Path, max_size: int, quality: int = 92) -> None:
+    """Pré-redimensionne une image lourde (ex. 512x512 -> 256x256) pour accélérer le CPU."""
+    from PIL import Image, ImageOps
+
+    if dst.exists():
+        return
+    resampling = getattr(Image, "Resampling", Image).LANCZOS
+    with Image.open(src) as im:
+        im = ImageOps.exif_transpose(im).convert("RGB")
+        if max(im.size) > max_size:
+            im.thumbnail((max_size, max_size), resampling)
+        im.save(dst, format="JPEG", quality=quality)
+
+
 def _letter_from_folders(rel: Path):
     for part in reversed(rel.parts[:-1]):
         letter = normalize(part)
@@ -186,6 +221,7 @@ def prepare_files(name: str, raw: Path, out: Path, cfg: dict) -> Counter:
     counts = Counter()
     raw = Path(raw)
     excludes = [x.lower() for x in cfg.get("exclude", [])]
+    max_size = cfg.get("max_size")
     for f in sorted(raw.rglob("*")):
         if f.suffix.lower() not in IMG_EXT or not f.is_file():
             continue
@@ -206,27 +242,41 @@ def prepare_files(name: str, raw: Path, out: Path, cfg: dict) -> Counter:
             counts["_ignorées"] += 1
             continue
         person = _person(cfg, rel)
-        dst = out / letter / f"{person}__{_safe(str(rel.with_suffix('')))}{f.suffix.lower()}"
+        ext = ".jpg" if max_size else f.suffix.lower()
+        dst = out / letter / f"{person}__{_safe(str(rel.with_suffix('')))}{ext}"
         dst.parent.mkdir(parents=True, exist_ok=True)
-        if not dst.exists():
-            os.symlink(f.resolve(), dst)
+        if max_size:
+            _save_resized(f.resolve(), dst, int(max_size))
+        else:
+            _link_or_copy(f.resolve(), dst)
         counts[letter] += 1
     return counts
 
 
-def prepare_sign_mnist(raw: Path, out: Path) -> Counter:
+def prepare_sign_mnist(raw: Path, out: Path, cfg: dict | None = None) -> Counter:
     """Les CSV contiennent une ligne par image : label (0-25, A=0) puis 784 pixels."""
     import numpy as np
     from PIL import Image
 
     counts = Counter()
     csvs = sorted(p for p in Path(raw).rglob("sign_mnist_*.csv"))
+    allowed_splits = {s.lower() for s in (cfg or {}).get("mnist_splits", ["test"])}
+
+    # Filtrage par split (ex. test seul), avec repli si l'archive ne contient aucun split demandé
+    dedup_csvs: list[tuple[Path, str]] = []
     seen = set()
     for path in csvs:
-        if path.name in seen:  # l'archive contient les CSV en double
+        if path.name in seen:  # l'archive contient parfois les CSV en double
             continue
         seen.add(path.name)
-        split_name = "train" if "train" in path.name else "test"
+        split_name = "train" if "train" in path.name.lower() else "test"
+        dedup_csvs.append((path, split_name))
+
+    selected = [(p, sp) for p, sp in dedup_csvs if not allowed_splits or sp in allowed_splits]
+    if not selected:
+        selected = dedup_csvs
+
+    for path, split_name in selected:
         with open(path) as fh:
             reader = csv.reader(fh)
             next(reader)
@@ -317,7 +367,7 @@ def prepare(name: str, raw: Path | None = None, out_root: Path = STD_ROOT, cfg: 
         shutil.rmtree(out)
     out.mkdir(parents=True)
     if cfg["label_from"] == "csv":
-        counts = prepare_sign_mnist(raw, out)
+        counts = prepare_sign_mnist(raw, out, cfg)
     elif cfg["label_from"] == "coco":
         counts = prepare_coco(raw, out, cfg)
     else:
@@ -339,7 +389,7 @@ def prepare_custom(name: str, raw: Path, person_regex: str | None = None, label_
 
 
 # ---------------------------------------------------------------------------
-# Audit MD5 & Manifeste unifié (déduplication inter-bases + pondération 55/45)
+# Audit MD5, dHash perceptuel & Cache disque
 # ---------------------------------------------------------------------------
 def file_md5(path: Path, chunk_size: int = 1 << 16) -> str:
     h = hashlib.md5()
@@ -347,6 +397,114 @@ def file_md5(path: Path, chunk_size: int = 1 << 16) -> str:
         while chunk := fh.read(chunk_size):
             h.update(chunk)
     return h.hexdigest()
+
+
+def file_dhash(path: Path, hash_size: int = 8) -> int | None:
+    """Calcule un hash perceptuel dHash 64 bits (sans dépendance externe)."""
+    from PIL import Image
+
+    resampling = getattr(Image, "Resampling", Image).BILINEAR
+    try:
+        with Image.open(path.resolve()) as im:
+            im = im.convert("L").resize((hash_size + 1, hash_size), resampling)
+            px = list(im.getdata())
+    except Exception:
+        return None
+    bits = 0
+    row_len = hash_size + 1
+    for row in range(hash_size):
+        offset = row * row_len
+        for col in range(hash_size):
+            bits = (bits << 1) | int(px[offset + col] > px[offset + col + 1])
+    return bits
+
+
+class _HashCache:
+    """Cache JSON persistant (MD5 + dHash) indexé par chemin résolu, taille et mtime."""
+
+    def __init__(self, cache_path: Path | None = None):
+        self.path = Path(cache_path) if cache_path else CACHE_ROOT / "hashes_cache.json"
+        self.data: dict[str, dict] = {}
+        self.dirty = False
+        if self.path.is_file():
+            try:
+                with open(self.path, encoding="utf-8") as fh:
+                    loaded = json.load(fh)
+                if isinstance(loaded, dict):
+                    self.data = loaded
+            except Exception:
+                self.data = {}
+
+    def get(self, file_path: Path, need_dhash: bool = False) -> tuple[str, int | None]:
+        resolved = file_path.resolve()
+        key = str(resolved)
+        st = resolved.stat()
+        entry = self.data.get(key)
+        valid = (
+            isinstance(entry, dict)
+            and entry.get("size") == st.st_size
+            and entry.get("mtime_ns") == st.st_mtime_ns
+        )
+        if not valid:
+            entry = {
+                "size": st.st_size,
+                "mtime_ns": st.st_mtime_ns,
+                "md5": file_md5(resolved),
+                "dhash": None,
+            }
+            self.data[key] = entry
+            self.dirty = True
+
+        if need_dhash and entry.get("dhash") is None:
+            entry["dhash"] = file_dhash(resolved)
+            self.dirty = True
+
+        return entry["md5"], entry.get("dhash")
+
+    def save(self) -> None:
+        if not self.dirty:
+            return
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(self.data, fh)
+            tmp.replace(self.path)
+            self.dirty = False
+        except OSError:
+            pass
+
+
+class _DHashIndex:
+    """Index multi-bandes exact pour recherche de distance de Hamming <= max_dist (64 bits)."""
+
+    def __init__(self, max_dist: int = 4):
+        self.max_dist = max_dist
+        self.n_bands = max(1, max_dist + 1)
+        self.bands: list[tuple[int, int]] = []
+        pos = 0
+        for i in range(self.n_bands):
+            width = (64 - pos) // (self.n_bands - i)
+            mask = (1 << width) - 1
+            self.bands.append((pos, mask))
+            pos += width
+        self.buckets: list[dict[int, list[int]]] = [defaultdict(list) for _ in range(self.n_bands)]
+
+    def add(self, h: int | None) -> None:
+        if h is None:
+            return
+        for b, (shift, mask) in enumerate(self.bands):
+            self.buckets[b][(h >> shift) & mask].append(h)
+
+    def has_near_duplicate(self, h: int | None) -> bool:
+        if h is None or self.max_dist < 0:
+            return False
+        for b, (shift, mask) in enumerate(self.bands):
+            key = (h >> shift) & mask
+            for cand in self.buckets[b].get(key, ()):
+                if (h ^ cand).bit_count() <= self.max_dist:
+                    return True
+        return False
 
 
 def _iter_std_images(name: str, std_root: Path = STD_ROOT):
@@ -366,6 +524,7 @@ def _iter_std_images(name: str, std_root: Path = STD_ROOT):
 def audit_md5(names: list[str] | None = None, std_root: Path = STD_ROOT) -> dict:
     """Calcule les hashs MD5 par base et signale les doublons internes et fuites inter-bases."""
     names = names or available(std_root)
+    cache = _HashCache()
     hashes_by_base: dict[str, set[str]] = {}
     internal_dups: dict[str, int] = {}
 
@@ -373,7 +532,7 @@ def audit_md5(names: list[str] | None = None, std_root: Path = STD_ROOT) -> dict
         seen: set[str] = set()
         dups = 0
         for f, _, _ in _iter_std_images(name, std_root):
-            md5 = file_md5(f)
+            md5, _ = cache.get(f, need_dhash=False)
             if md5 in seen:
                 dups += 1
             else:
@@ -381,6 +540,7 @@ def audit_md5(names: list[str] | None = None, std_root: Path = STD_ROOT) -> dict
         hashes_by_base[name] = seen
         internal_dups[name] = dups
         print(f"[MD5] {name:20s} : {len(seen):6d} uniques, {dups:5d} doublons internes")
+    cache.save()
 
     overlaps: dict[tuple[str, str], int] = {}
     for i, b1 in enumerate(names):
@@ -400,16 +560,20 @@ def build_manifest(
     names: list[str] | None = None,
     std_root: Path = STD_ROOT,
     real_ratio: float = 0.55,
+    dhash_threshold: int = 4,
 ) -> Path:
-    """Construit dataset_manifest.csv sans doublons MD5 et avec pondération réel/synthétique."""
+    """Construit dataset_manifest.csv sans doublons MD5/dHash et avec pondération réel/synthétique."""
     out_csv = Path(out_csv) if out_csv else DATA_ROOT / "dataset_manifest.csv"
     names = names or available(std_root)
+    use_dhash = dhash_threshold >= 0
+    cache = _HashCache()
 
     # Priorité : val/test d'abord (zéro fuite dans le train), puis train, puis audit.
     priority = {"test_real": 0, "test_loso": 1, "test_mnist": 2, "val": 3, "train": 4, "audit": 5}
     ordered = sorted(names, key=lambda n: priority.get(BASES.get(n, {}).get("default_split", "train"), 4))
 
     eval_md5s: set[str] = set()
+    eval_dhash_idx = _DHashIndex(max_dist=dhash_threshold) if use_dhash else None
     train_md5s: set[str] = set()
     rows: list[dict] = []
     dropped = Counter()
@@ -421,16 +585,22 @@ def build_manifest(
         local_seen: set[str] = set()
 
         for f, label, person_id in _iter_std_images(name, std_root):
-            md5 = file_md5(f)
+            need_dh = use_dhash and split in {"test_real", "test_loso", "test_mnist", "val", "train"}
+            md5, dh = cache.get(f, need_dhash=need_dh)
             if split in {"test_real", "test_loso", "test_mnist", "val"}:
                 if md5 in local_seen:
                     dropped[f"{name}:dup_interne"] += 1
                     continue
                 local_seen.add(md5)
                 eval_md5s.add(md5)
+                if eval_dhash_idx is not None:
+                    eval_dhash_idx.add(dh)
             elif split == "train":
                 if md5 in eval_md5s:
-                    dropped[f"{name}:fuite_eval"] += 1
+                    dropped[f"{name}:fuite_eval_md5"] += 1
+                    continue
+                if eval_dhash_idx is not None and eval_dhash_idx.has_near_duplicate(dh):
+                    dropped[f"{name}:fuite_eval_dhash"] += 1
                     continue
                 if md5 in train_md5s:
                     dropped[f"{name}:dup_train"] += 1
@@ -438,7 +608,7 @@ def build_manifest(
                 train_md5s.add(md5)
             else:  # audit (ex. asl_alphabet_test)
                 if md5 in local_seen:
-                    dropped[f'{name}:dup_interne'] += 1
+                    dropped[f"{name}:dup_interne"] += 1
                     continue
                 local_seen.add(md5)
                 if md5 in train_md5s:
@@ -455,6 +625,8 @@ def build_manifest(
                 is_synthetic=is_synth,
                 sample_weight=1.0,
             ))
+
+    cache.save()
 
     # Pondération 55 % réel / 45 % synthétique sur le split train
     train_real = [r for r in rows if r["split"] == "train" and not r["is_synthetic"]]
@@ -483,7 +655,7 @@ def build_manifest(
         print(f"  pondération train : {len(train_real)} réel ({real_ratio:.0%}) / "
               f"{len(train_synth)} synthétique ({1 - real_ratio:.0%})")
     if dropped:
-        print(f"  images écartées (doublons/fuites MD5) : {dict(dropped)}")
+        print(f"  images écartées (doublons/fuites MD5 & dHash) : {dict(dropped)}")
     return out_csv
 
 
@@ -535,6 +707,8 @@ def main(argv=None):
     mf.add_argument("--out", type=Path)
     mf.add_argument("--bases", nargs="*")
     mf.add_argument("--real-ratio", type=float, default=0.55)
+    mf.add_argument("--dhash-threshold", type=int, default=4,
+                    help="Distance de Hamming max sur dHash pour bloquer les quasi-doublons (-1 pour désactiver).")
     args = a.parse_args(argv)
 
     if args.cmd == "download":
@@ -556,7 +730,7 @@ def main(argv=None):
     elif args.cmd == "audit-md5":
         audit_md5(args.bases)
     elif args.cmd == "manifest":
-        build_manifest(args.out, args.bases, real_ratio=args.real_ratio)
+        build_manifest(args.out, args.bases, real_ratio=args.real_ratio, dhash_threshold=args.dhash_threshold)
 
 
 if __name__ == "__main__":
