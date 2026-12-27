@@ -249,7 +249,7 @@ def build_transforms(
     if augment == "none":
         return (T.Compose(pre + flip + [T.Resize((img_size, img_size))] + norm) if flip else evalt), evalt
 
-    geo = pre + flip + [T.RandomResizedCrop(img_size, scale=(0.6, 1.0), ratio=(0.8, 1.25)), T.RandomRotation(15)]
+    geo = pre + flip + [T.RandomResizedCrop(img_size, scale=(0.8, 1.0), ratio=(0.8, 1.25)), T.RandomRotation(15)]
     if augment == "light":
         return T.Compose(geo + norm), evalt
     if augment == "strong":

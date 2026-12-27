@@ -134,7 +134,7 @@ BASES = {
     "asl_hg": dict(
         kaggle=None,
         source="https://data.mendeley.com/datasets/j4y5w2c8w9 (fichier ASL_Raw_Images.zip)",
-        label_from="folder", person_regex=None,
+        label_from="folder", person_regex=r"(?P<person>P\d+)_",
         exclude=["MediaPipe", "Processed"],
         default_split="test_loso", is_synthetic=False,
         note="36 000 images (A-Z, 0-9), environ 10 personnes ; identifiant de personne à vérifier.",
@@ -437,6 +437,10 @@ def build_manifest(
                     continue
                 train_md5s.add(md5)
             else:  # audit (ex. asl_alphabet_test)
+                if md5 in local_seen:
+                    dropped[f'{name}:dup_interne'] += 1
+                    continue
+                local_seen.add(md5)
                 if md5 in train_md5s:
                     dropped[f"{name}:fuite_train"] += 1
                     continue

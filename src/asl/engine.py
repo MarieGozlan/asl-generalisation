@@ -82,7 +82,7 @@ def predict(model, loader, device, precision: str = "auto"):
 
 @torch.no_grad()
 def benchmark_latency(model, input_mode: str, img_size: int, device: torch.device,
-                      precision: str = "auto", warmup: int = 3, runs: int = 15) -> dict:
+                      precision: str = "auto", warmup: int = 20, runs: int = 100) -> dict:
     """Mesure la latence médiane d'inférence (batch_size=1) sur GPU (si dispo) et CPU en ms."""
     model.eval()
     shape = (1, 63) if input_mode == "keypoints" else (1, 3, img_size, img_size)
@@ -168,6 +168,9 @@ def _run_phase(model, dl_train, dl_val, device, phase_id: int, start_epoch: int,
         epoch = start_epoch + local_ep
         t0 = time.time()
         model.train()
+        for m in model.modules():
+            if isinstance(m, nn.BatchNorm2d) and m.weight is not None and not m.weight.requires_grad:
+                m.eval()
         loss_sum, correct, n = 0.0, 0, 0
         for x, y in dl_train:
             x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
@@ -177,12 +180,19 @@ def _run_phase(model, dl_train, dl_val, device, phase_id: int, start_epoch: int,
                 loss = crit(logits, y)
             if use_scaler:
                 scaler.scale(loss).backward()
+                scaler.unscale_(opt)
+                torch.nn.utils.clip_grad_norm_(params, 1.0)
+                scale_before = scaler.get_scale()
                 scaler.step(opt)
                 scaler.update()
+                if scaler.get_scale() >= scale_before and sched.last_epoch + 1 < sched.total_steps:
+                    sched.step()
             else:
                 loss.backward()
+                torch.nn.utils.clip_grad_norm_(params, 1.0)
                 opt.step()
-            sched.step()
+                if sched.last_epoch + 1 < sched.total_steps:
+                    sched.step()
             loss_sum += loss.item() * y.numel()
             correct += (logits.argmax(1) == y).sum().item()
             n += y.numel()
@@ -233,6 +243,8 @@ def train(model, dl_train, dl_val, device, epochs=5, lr=1e-3, weight_decay=1e-4,
 
     amp_enabled, amp_dtype, _ = resolve_amp(device, precision)
     log(f"Précision : {precision} -> autocast={amp_enabled} ({amp_dtype}) | métrique sélection : {selection_metric}")
+    if selection_metric == "score_50_50" and (dl_val_synth is None or dl_val_real is None):
+        log("[AVERTISSEMENT] score_50_50 demandé sans val réelle+synthétique -> repli sur val_f1.")
 
     history, best_score, best_state = [], -1.0, None
     can_two_phase = two_phase and epochs >= 2 and not isinstance(model, (CustomASLCNN, KeypointMLP))
@@ -248,6 +260,8 @@ def train(model, dl_train, dl_val, device, epochs=5, lr=1e-3, weight_decay=1e-4,
         )
         history.extend(h1)
 
+        if best_state is not None:
+            model.load_state_dict(best_state)
         lr2 = lr * 0.1
         log(f"Phase 2 ({ep2} époques) : dégel complet, lr={lr2:.1e}, label_smoothing={label_smoothing}")
         set_backbone_trainable(model, True)
