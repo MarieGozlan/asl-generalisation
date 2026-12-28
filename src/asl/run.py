@@ -290,15 +290,11 @@ def run_once(args, out: Path) -> dict:
     log(f"Modèle : {args.input} / {args.arch if args.input != 'keypoints' else 'MLP'}, "
         f"{count_params(model) / 1e6:.2f} M paramètres ({count_params(model, True) / 1e6:.2f} M entraînés)")
 
-    label_smoothing = args.label_smoothing
-    if args.two_phase_finetune and label_smoothing == 0.0:
-        label_smoothing = 0.05
-
     t0 = time.time()
     history, best_epoch, best_val = train(
         model, dl_tr, dl_va, device,
         epochs=args.epochs, lr=args.lr, weight_decay=args.weight_decay,
-        label_smoothing=label_smoothing, patience=args.patience, log=log,
+        label_smoothing=args.label_smoothing, patience=args.patience, log=log,
         precision=args.precision, two_phase=args.two_phase_finetune,
         phase1_epochs=args.phase1_epochs, selection_metric=args.selection_metric,
         dl_val_synth=dl_va_synth, dl_val_real=dl_va_real,
@@ -418,7 +414,8 @@ def parse_args(argv=None):
     a.add_argument("--batch-size", type=int, default=None)
     a.add_argument("--weight-decay", type=float, default=1e-4)
     a.add_argument("--dropout", type=float, default=0.2)
-    a.add_argument("--label-smoothing", type=float, default=0.0)
+    a.add_argument("--label-smoothing", type=float, default=None,
+                   help="défaut : 0.05 avec --two-phase-finetune, 0 sinon")
     a.add_argument("--mix", default="none", choices=["none", "mixup", "cutmix"],
                    help="mélange d'images en entraînement (images seulement)")
     a.add_argument("--mix-alpha", type=float, default=None,
@@ -440,6 +437,8 @@ def parse_args(argv=None):
     args = a.parse_args(argv)
     if not args.train and args.manifest is None:
         a.error("Précisez --train <base(s)> ou --manifest <dataset_manifest.csv>.")
+    if args.label_smoothing is None:  # valeur explicite (même 0) toujours respectée
+        args.label_smoothing = 0.05 if args.two_phase_finetune else 0.0
     args.epochs = args.epochs or DEFAULT_EPOCHS[args.input]
     args.lr = args.lr or DEFAULT_LR[args.input]
     args.batch_size = args.batch_size or DEFAULT_BATCH[args.input]
