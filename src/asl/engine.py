@@ -196,8 +196,10 @@ def _run_phase(model, dl_train, dl_val, device, phase_id: int, start_epoch: int,
     opt = torch.optim.AdamW(params, lr=lr, weight_decay=weight_decay)
 
     total_steps = num_epochs * len(dl_train)
-    if total_steps >= 2:
-        pct_start = 0.1 if total_steps >= 10 else (1.0 / total_steps)
+    # OneCycleLR divise par (nb de pas d'échauffement - 1) : il faut au moins 2 pas
+    # d'échauffement et au moins 1 pas de décroissance, sinon division par zéro.
+    if total_steps >= 4:
+        pct_start = max(0.1, 2.0 / total_steps)
         sched = torch.optim.lr_scheduler.OneCycleLR(
             opt, max_lr=lr, total_steps=total_steps, pct_start=pct_start
         )
