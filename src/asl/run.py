@@ -162,10 +162,10 @@ class Inputs:
         return ImageDataset(samples, self.tf_train if augment else self.tf_eval, boxes=boxes)
 
     def eval_set(self, samples, corruption=None, tag=""):
-        """Renvoie (dataset, clés des images, nb non classables, taux de détection de la main)."""
+        """Renvoie (dataset, clés des images, lettres des images non classables, taux de détection de la main)."""
         if self.mode == "image":
             ds = ImageDataset(samples, self.tf_eval, corruption=corruption, corruption_tag=tag)
-            return ds, [s.key for s in samples], 0, None
+            return ds, [s.key for s in samples], [], None
         if corruption is None:
             self.check(samples)
             feats, boxes = self.feats, self.boxes
@@ -174,9 +174,9 @@ class Inputs:
         rate = sum(s.key in feats for s in samples) / max(1, len(samples))
         if self.mode == "crop":
             ds = ImageDataset(samples, self.tf_eval, boxes=boxes, corruption=corruption, corruption_tag=tag)
-            return ds, [s.key for s in samples], 0, rate
+            return ds, [s.key for s in samples], [], rate
         ds = KeypointDataset(samples, feats)
-        return ds, ds.keys, ds.n_missing, rate
+        return ds, ds.keys, ds.missing_labels, rate
 
     def _detect(self, samples, corruption, tag):
         from .keypoints import HandDetector, normalize_landmarks
@@ -197,12 +197,12 @@ class Inputs:
 # ---------------------------------------------------------------------------
 def evaluate_set(model, inputs, samples, name, out, device, args, corruption=None, tag="", figures=True,
                  extra=None):
-    ds, keys, n_missing, rate = inputs.eval_set(samples, corruption, tag)
+    ds, keys, missing_labels, rate = inputs.eval_set(samples, corruption, tag)
     dl = DataLoader(ds, batch_size=args.batch_size * 2, shuffle=False,
                     num_workers=0 if (inputs.mode == "keypoints" or corruption is not None and inputs.mode != "image")
                     else args.workers)
     y, p, conf, loss = predict(model, dl, device, precision=args.precision)
-    m = compute_metrics(y, p, n_missing)
+    m = compute_metrics(y, p, missing_labels)
     m.update(set=name, loss=loss, detection_rate=rate, **(extra or {}))
     safe = name.replace("/", "__")
     (out / "predictions").mkdir(exist_ok=True)

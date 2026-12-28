@@ -308,7 +308,9 @@ class KeypointDataset(Dataset):
         kept = [s for s in samples if s.key in features]
         self.items = [(features[s.key], s.label) for s in kept]
         self.keys = [s.key for s in kept]
-        self.n_missing = len(samples) - len(self.items)
+        # Lettres vraies des images sans main détectée (comptées comme erreurs à l'évaluation).
+        self.missing_labels = [s.label for s in samples if s.key not in features]
+        self.n_missing = len(self.missing_labels)
         self.augment = augment
 
     def __len__(self):

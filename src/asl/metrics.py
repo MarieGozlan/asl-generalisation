@@ -12,29 +12,44 @@ from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, precisio
 from .letters import NUM_CLASSES, STATIC_LETTERS
 
 
-def compute_metrics(y_true, y_pred, n_missing: int = 0) -> dict:
-    """Métriques sur les lettres présentes dans y_true.
+NO_HAND = -1  # « prédiction » attribuée aux images sans main détectée
 
-    n_missing : images qui n'ont pas pu être classées (main non détectée en mode
-    points clés). Elles comptent comme des erreurs dans `accuracy_all`.
+
+def compute_metrics(y_true, y_pred, missing_labels=()) -> dict:
+    """Métriques sur les lettres présentes (images classées + images sans main).
+
+    y_true, y_pred : lettres vraies et prédites des images effectivement classées.
+    missing_labels : lettres vraies des images qui n'ont pas pu être classées
+    (main non détectée en mode points clés). Chacune compte comme une erreur :
+    on lui attribue la prédiction NO_HAND, qui n'est aucune lettre. Elle fait
+    donc baisser le rappel de sa lettre, sans créer de faux positif ailleurs.
+
+    `accuracy` et `f1_macro_detected` ne portent que sur les images classées ;
+    `accuracy_all` et `f1_macro` portent sur toutes les images.
     """
-    y_true, y_pred = np.asarray(y_true), np.asarray(y_pred)
-    labels = sorted(set(y_true.tolist()))
-    p, r, f, s = precision_recall_fscore_support(y_true, y_pred, labels=labels, zero_division=0)
+    y_true, y_pred = np.asarray(y_true, dtype=int), np.asarray(y_pred, dtype=int)
+    missing = np.asarray(list(missing_labels), dtype=int)
+    n, n_missing = len(y_true), len(missing)
+    # Toutes les images : celles sans main sont des erreurs (prédiction NO_HAND).
+    t_all = np.concatenate([y_true, missing])
+    p_all = np.concatenate([y_pred, np.full(n_missing, NO_HAND, dtype=int)])
+    labels = sorted(set(t_all.tolist()))
+    p, r, f, s = precision_recall_fscore_support(t_all, p_all, labels=labels, zero_division=0)
     cm = confusion_matrix(y_true, y_pred, labels=list(range(NUM_CLASSES)))
     off = cm.copy()
     np.fill_diagonal(off, 0)
     i, j = np.unravel_index(np.argsort(off, axis=None)[::-1][:8], off.shape)
-    n = len(y_true)
-    acc = float(accuracy_score(y_true, y_pred)) if n else 0.0
+    labels_det = sorted(set(y_true.tolist()))
     return {
         "n": int(n),
         "n_missing": int(n_missing),
         "coverage": n / max(1, n + n_missing),
-        "accuracy": acc,
-        "accuracy_all": acc * n / max(1, n + n_missing),
-        "f1_macro": (float(f1_score(y_true, y_pred, labels=labels, average="macro", zero_division=0)) * n / max(1, n + n_missing)) if n else 0.0,
-        "f1_macro_detected": float(f1_score(y_true, y_pred, labels=labels, average="macro", zero_division=0)) if n else 0.0,
+        "accuracy": float(accuracy_score(y_true, y_pred)) if n else 0.0,
+        "accuracy_all": float(np.mean(t_all == p_all)) if len(t_all) else 0.0,
+        "f1_macro": float(f1_score(t_all, p_all, labels=labels, average="macro", zero_division=0))
+        if len(t_all) else 0.0,
+        "f1_macro_detected": float(f1_score(y_true, y_pred, labels=labels_det, average="macro", zero_division=0))
+        if n else 0.0,
         "per_class": {STATIC_LETTERS[k]: {"precision": float(p[q]), "recall": float(r[q]), "f1": float(f[q]),
                                           "support": int(s[q])} for q, k in enumerate(labels)},
         "top_confusions": [{"vraie": STATIC_LETTERS[a], "predite": STATIC_LETTERS[b], "n": int(off[a, b]),
