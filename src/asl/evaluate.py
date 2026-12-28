@@ -44,6 +44,9 @@ def main(argv=None):
 
     device = get_device()
     model, cfg = load_run(args.run, device)
+    if cfg.input != "image":  # les runs antérieurs à l'option --detector utilisaient le détecteur simple
+        from .keypoints import set_detector
+        set_detector(getattr(cfg, "detector", "simple"))
     cfg.std_root = args.std_root
     cfg.corruptions, cfg.severities = args.corruptions, args.severities
     log = Logger(args.run / "log.txt")

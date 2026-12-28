@@ -4,7 +4,7 @@ import numpy as np
 import asl.keypoints as K
 
 class FakeDetector:
-    def __init__(self, *a, **k): self.n = 0
+    def __init__(self, *a, **k): self.n = 0; self.last_step = ""
     def __call__(self, img):
         self.n += 1
         if self.n % 4 == 0:

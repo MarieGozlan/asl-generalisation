@@ -101,7 +101,7 @@ def fake_keypoints(std_root, kp_root):
     """Écrit de faux caches de points clés (1 image sur 10 sans main détectée)."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
     from asl.data import load_base
-    from asl.keypoints import _save
+    from asl.keypoints import _save, cache_path
     from asl.letters import STATIC_LETTERS
 
     kp_root = Path(kp_root)
@@ -111,7 +111,7 @@ def fake_keypoints(std_root, kp_root):
         done = {}
         for i, s in enumerate(load_base(base, std_root)):
             if i % 10 == 9:
-                done[s.key] = (None, None, "")
+                done[s.key] = (None, None, "", "")
                 continue
             k = s.label
             lm = rng.normal(0, 0.01, (21, 3)).astype(np.float32)
@@ -119,8 +119,8 @@ def fake_keypoints(std_root, kp_root):
             lm[:, 1] += 0.5 + 0.02 * np.arange(21) * np.sin(k)
             lm[9, :2] = lm[0, :2] + [0.1, -0.1]
             box = (float(lm[:, 0].min()), float(lm[:, 1].min()), float(lm[:, 0].max()), float(lm[:, 1].max()))
-            done[s.key] = (lm, box, "Right")
-        _save(kp_root / f"{base}.npz", done)
+            done[s.key] = (lm, box, "Right", "original")
+        _save(kp_root / cache_path(base).name, done)
         print(f"faux points clés : {base} ({len(done)})")
     assert STATIC_LETTERS
 

@@ -21,11 +21,12 @@ import argparse
 import os
 import time
 import urllib.request
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
 import torch
-from PIL import Image
+from PIL import Image, ImageOps
 
 from .bases import DATA_ROOT, STD_ROOT
 
@@ -36,6 +37,11 @@ MODEL_URLS = [
 MODEL_PATH = DATA_ROOT / "models" / "hand_landmarker.task"
 KP_ROOT = Path(os.environ.get("ASL_KEYPOINTS", DATA_ROOT / "keypoints"))
 WRIST, MIDDLE_MCP = 0, 9
+
+# Détecteur utilisé : "cascade" (par défaut) ou "simple" (un seul essai, comme en V2).
+# Chaque détecteur a son propre fichier de cache : on peut comparer les deux.
+DETECTORS = ("cascade", "simple")
+DETECTOR = os.environ.get("ASL_DETECTOR", "cascade")
 
 
 def _model_file() -> Path:
@@ -51,41 +57,106 @@ def _model_file() -> Path:
     raise RuntimeError("Impossible de télécharger le modèle MediaPipe hand_landmarker.task")
 
 
-class HandDetector:
-    """Enveloppe autour de MediaPipe Hand Landmarker (une main par image)."""
+def _gamma(img: Image.Image, g: float) -> Image.Image:
+    """Correction gamma (g < 1 éclaircit les zones sombres, touche peu les zones claires)."""
+    a = np.asarray(img).astype(np.float32) / 255.0
+    return Image.fromarray((np.power(a, g) * 255).astype(np.uint8))
 
-    def __init__(self, min_confidence: float = 0.3, min_side: int = 192):
+
+# Cascade : si MediaPipe ne trouve pas la main, on réessaie sur des versions modifiées de l'image,
+# dans cet ordre, jusqu'au premier succès. Ordre et étapes choisis d'après la mesure du gain de chaque
+# étape sur ASL Alphabet (dont les images à contre-jour du test par blocs), ASL Alphabet Test et Sign MNIST.
+#   (nom, seuil de confiance, gamma ou None, marge relative, image retournée)
+CASCADE = [
+    ("original", 0.3, None, 0.0, False),
+    ("gamma_0.4", 0.3, 0.4, 0.0, False),        # mains à contre-jour (silhouettes sombres)
+    ("seuil_0.1", 0.1, None, 0.0, False),
+    ("gamma_0.4_seuil_0.1", 0.1, 0.4, 0.0, False),
+    ("gamma_0.25_seuil_0.1", 0.1, 0.25, 0.0, False),
+    ("marge_0.5_seuil_0.1", 0.1, None, 0.5, False),  # main qui remplit l'image (Sign MNIST)
+    ("marge_0.75", 0.3, None, 0.75, False),
+    ("marge_0.5_gamma_0.4_seuil_0.1", 0.1, 0.4, 0.5, False),
+    ("retournee_seuil_0.1", 0.1, None, 0.0, True),
+]
+
+
+class HandDetector:
+    """Enveloppe autour de MediaPipe Hand Landmarker (une main par image).
+
+    cascade=False : un seul essai (seuil min_confidence), comme en V2.
+    cascade=True  : en cas d'échec, essais successifs de CASCADE. Les points trouvés sur
+                    une image modifiée sont ramenés aux coordonnées de l'image d'origine.
+    cascade=None  : suit DETECTOR ("cascade" ou "simple").
+    """
+
+    def __init__(self, min_confidence: float = 0.3, min_side: int = 192, cascade: bool | None = None):
         import mediapipe as mp
         from mediapipe.tasks.python import BaseOptions, vision
 
         self.mp = mp
-        opts = vision.HandLandmarkerOptions(
-            base_options=BaseOptions(model_asset_path=str(_model_file())),
-            running_mode=vision.RunningMode.IMAGE,
-            num_hands=1,
-            min_hand_detection_confidence=min_confidence,
-            min_hand_presence_confidence=min_confidence,
-        )
-        self.landmarker = vision.HandLandmarker.create_from_options(opts)
+        self.cascade = (DETECTOR == "cascade") if cascade is None else cascade
+        confs = {min_confidence} | ({c for _, c, *_ in CASCADE} if self.cascade else set())
+        self.landmarkers = {}
+        for c in confs:
+            opts = vision.HandLandmarkerOptions(
+                base_options=BaseOptions(model_asset_path=str(_model_file())),
+                running_mode=vision.RunningMode.IMAGE,
+                num_hands=1,
+                min_hand_detection_confidence=c,
+                min_hand_presence_confidence=c,
+            )
+            self.landmarkers[c] = vision.HandLandmarker.create_from_options(opts)
+        self.min_confidence = min_confidence
         self.min_side = min_side
+        self.last_step = ""  # étape de la cascade qui a trouvé la main ("" si aucune)
 
-    def __call__(self, img: Image.Image):
-        """Renvoie (landmarks [21, 3] ou None, boîte (x0, y0, x1, y1) normalisée ou None, main 'Left'/'Right')."""
-        img = img.convert("RGB")
+    def _detect_once(self, img: Image.Image, conf: float):
         if min(img.size) < self.min_side:  # MediaPipe détecte mal les mains dans de très petites images
             scale = self.min_side / min(img.size)
             img = img.resize((round(img.size[0] * scale), round(img.size[1] * scale)), Image.BILINEAR)
         mp_img = self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=np.ascontiguousarray(np.asarray(img)))
-        res = self.landmarker.detect(mp_img)
+        res = self.landmarkers[conf].detect(mp_img)
         if not res.hand_landmarks:
-            return None, None, ""
+            return None, ""
         lm = np.array([[p.x, p.y, p.z] for p in res.hand_landmarks[0]], dtype=np.float32)
-        box = (float(lm[:, 0].min()), float(lm[:, 1].min()), float(lm[:, 0].max()), float(lm[:, 1].max()))
         hand = res.handedness[0][0].category_name if res.handedness else ""
-        return lm, box, hand
+        return lm, hand
+
+    def __call__(self, img: Image.Image):
+        """Renvoie (landmarks [21, 3] ou None, boîte (x0, y0, x1, y1) normalisée ou None, main 'Left'/'Right')."""
+        img = img.convert("RGB")
+        steps = CASCADE if self.cascade else [("original", self.min_confidence, None, 0.0, False)]
+        self.last_step = ""
+        for name, conf, g, margin, mirror in steps:
+            im, w, h = img, *img.size
+            if g is not None:
+                im = _gamma(im, g)
+            pad = int(margin * max(w, h))
+            if pad:
+                color = tuple(int(c) for c in np.asarray(im).reshape(-1, 3).mean(0))
+                im = ImageOps.expand(im, border=pad, fill=color)
+            if mirror:
+                im = ImageOps.mirror(im)
+            lm, hand = self._detect_once(im, conf)
+            if lm is None:
+                continue
+            # Retour aux coordonnées (normalisées) de l'image d'origine.
+            if mirror:
+                lm[:, 0] = 1.0 - lm[:, 0]
+                hand = {"Left": "Right", "Right": "Left"}.get(hand, hand)
+            if pad:
+                W, H = w + 2 * pad, h + 2 * pad
+                lm[:, 0] = (lm[:, 0] * W - pad) / w
+                lm[:, 1] = (lm[:, 1] * H - pad) / h
+                lm[:, 2] = lm[:, 2] * W / w  # z est exprimé à l'échelle de la largeur de l'image
+            box = (float(lm[:, 0].min()), float(lm[:, 1].min()), float(lm[:, 0].max()), float(lm[:, 1].max()))
+            self.last_step = name
+            return lm, box, hand
+        return None, None, ""
 
     def close(self):
-        self.landmarker.close()
+        for lmk in self.landmarkers.values():
+            lmk.close()
 
 
 # ---------------------------------------------------------------------------
@@ -130,7 +201,8 @@ def augment_features(x: torch.Tensor) -> torch.Tensor:
 # Extraction et cache
 # ---------------------------------------------------------------------------
 def cache_path(base: str) -> Path:
-    return KP_ROOT / f"{base}.npz"
+    """Cache des détections d'une base ; un fichier par détecteur (l'ancien cache V2 = détecteur simple)."""
+    return KP_ROOT / (f"{base}.npz" if DETECTOR == "simple" else f"{base}__{DETECTOR}.npz")
 
 
 def extract(base: str, max_per_class: int | None = None, std_root: Path = STD_ROOT, overwrite: bool = False):
@@ -146,13 +218,13 @@ def extract(base: str, max_per_class: int | None = None, std_root: Path = STD_RO
     out.parent.mkdir(parents=True, exist_ok=True)
     done = {} if overwrite or not out.exists() else load_cache(base, raw=True)
     todo = [s for s in samples if s.key not in done]
-    print(f"[{base}] {len(samples)} images, {len(todo)} à traiter")
+    print(f"[{base}] {len(samples)} images, {len(todo)} à traiter (détecteur {DETECTOR}, cache {out.name})")
     if todo:
         det = HandDetector()
         t0 = time.time()
         for i, s in enumerate(todo, 1):
             lm, box, hand = det(Image.open(s.path))
-            done[s.key] = (lm, box, hand)
+            done[s.key] = (lm, box, hand, det.last_step)
             if i % 500 == 0 or i == len(todo):
                 rate = i / (time.time() - t0)
                 print(f"  {i}/{len(todo)}  ({rate:.0f} images/s, reste ~{(len(todo) - i) / rate / 60:.0f} min)")
@@ -160,6 +232,9 @@ def extract(base: str, max_per_class: int | None = None, std_root: Path = STD_RO
         det.close()
     n_ok = sum(1 for v in done.values() if v[0] is not None)
     print(f"[{base}] main détectée dans {n_ok}/{len(done)} images ({100 * n_ok / max(1, len(done)):.1f} %)")
+    steps = Counter(v[3] for v in done.values() if v[0] is not None)
+    if DETECTOR == "cascade" and steps:
+        print("  trouvée à l'étape : " + ", ".join(f"{k} {v}" for k, v in steps.most_common()))
     return out
 
 
@@ -167,28 +242,31 @@ def _save(path: Path, done: dict):
     keys = sorted(done)
     lms = np.full((len(keys), 21, 3), np.nan, dtype=np.float32)
     boxes = np.full((len(keys), 4), np.nan, dtype=np.float32)
-    hands = []
+    hands, steps = [], []
     for i, k in enumerate(keys):
-        lm, box, hand = done[k]
+        lm, box, hand, step = done[k]
         if lm is not None:
             lms[i], boxes[i] = lm, box
         hands.append(hand)
+        steps.append(step)
     tmp = path.with_suffix(".tmp.npz")
-    np.savez_compressed(tmp, keys=np.array(keys), landmarks=lms, boxes=boxes, hands=np.array(hands))
+    np.savez_compressed(tmp, keys=np.array(keys), landmarks=lms, boxes=boxes, hands=np.array(hands),
+                        steps=np.array(steps))
     tmp.replace(path)
 
 
 def load_cache(base: str, raw: bool = False):
-    """raw=True : {clé: (landmarks|None, boîte|None, main)} ; sinon (features, boîtes) pour les images détectées."""
+    """raw=True : {clé: (landmarks|None, boîte|None, main, étape)} ; sinon (features, boîtes) des images détectées."""
     path = cache_path(base)
     if not path.exists():
         raise FileNotFoundError(f"Pas de points clés pour {base}. Lancez : python -m asl.keypoints extract {base}")
     z = np.load(path, allow_pickle=False)
     if raw:
         out = {}
-        for k, lm, box, hand in zip(z["keys"], z["landmarks"], z["boxes"], z["hands"]):
+        steps = z["steps"] if "steps" in z.files else [""] * len(z["keys"])  # anciens caches : pas d'étape
+        for k, lm, box, hand, step in zip(z["keys"], z["landmarks"], z["boxes"], z["hands"], steps):
             ok = not np.isnan(lm).any()
-            out[str(k)] = (lm if ok else None, tuple(box) if ok else None, str(hand))
+            out[str(k)] = (lm if ok else None, tuple(box) if ok else None, str(hand), str(step))
         return out
     feats, boxes = {}, {}
     for k, lm, box in zip(z["keys"], z["landmarks"], z["boxes"]):
@@ -196,6 +274,14 @@ def load_cache(base: str, raw: bool = False):
             feats[str(k)] = normalize_landmarks(lm)
             boxes[str(k)] = tuple(float(v) for v in box)
     return feats, boxes
+
+
+def set_detector(name: str) -> None:
+    """Choisit le détecteur (et donc le fichier de cache) pour toute la suite du programme."""
+    global DETECTOR
+    if name not in DETECTORS:
+        raise ValueError(f"détecteur inconnu : {name} (choix : {DETECTORS})")
+    DETECTOR = name
 
 
 def load_many(bases):
@@ -220,7 +306,12 @@ def main(argv=None):
     e.add_argument("--overwrite", action="store_true")
     s = sub.add_parser("stats")
     s.add_argument("bases", nargs="+")
+    for p in (e, s):
+        p.add_argument("--detector", choices=DETECTORS, default=None,
+                       help="cascade (défaut) ou simple (un seul essai, comme en V2)")
     args = a.parse_args(argv)
+    if args.detector:
+        set_detector(args.detector)
     if args.cmd == "extract":
         for b in args.bases:
             extract(b, args.max_per_class, overwrite=args.overwrite)

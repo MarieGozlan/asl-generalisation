@@ -210,7 +210,7 @@ def evaluate_set(model, inputs, samples, name, out, device, args, corruption=Non
     save_predictions(out / "predictions" / f"{safe}.csv", keys, y, p, conf)
     # Probabilités complètes, pour combiner plusieurs runs après coup (asl.ensemble).
     np.savez_compressed(out / "predictions" / f"{safe}.npz", keys=np.asarray(keys), y=y,
-                        prob=prob.astype(np.float16), missing_labels=np.asarray(missing_labels, dtype=int))
+                        prob=prob.astype(np.float32), missing_labels=np.asarray(missing_labels, dtype=int))
     if figures and len(y):
         (out / "figures").mkdir(exist_ok=True)
         plot_confusion(y, p, out / "figures" / f"confusion__{safe}.png", title=f"{args.name} — {name}")
@@ -243,6 +243,9 @@ def run_once(args, out: Path) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     log = Logger(out / "log.txt")
     set_seed(args.seed)
+    if args.input != "image":
+        from .keypoints import set_detector
+        set_detector(args.detector)
     device = get_device()
     cfg = {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()}
     (out / "config.json").write_text(json.dumps(cfg, indent=2, ensure_ascii=False))
@@ -398,6 +401,8 @@ def parse_args(argv=None):
     a.add_argument("--val-persons", nargs="*", default=None)
     a.add_argument("--loso", action="store_true", help="une personne en test à tour de rôle")
     a.add_argument("--input", default="image", choices=["image", "crop", "keypoints"])
+    a.add_argument("--detector", default="cascade", choices=["cascade", "simple"],
+                   help="détection de la main (crop/keypoints) : cascade d'essais (défaut) ou un seul essai (V2)")
     a.add_argument("--arch", default="resnet18", choices=list(ARCHS))
     a.add_argument("--freeze", action="store_true", help="n'entraîner que la dernière couche")
     a.add_argument("--two-phase-finetune", action="store_true", help="Phase 1 gelée puis Phase 2 dégelée")
