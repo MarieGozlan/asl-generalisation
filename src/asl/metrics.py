@@ -34,7 +34,7 @@ def compute_metrics(y_true, y_pred, missing_labels=()) -> dict:
     t_all = np.concatenate([y_true, missing])
     p_all = np.concatenate([y_pred, np.full(n_missing, NO_HAND, dtype=int)])
     labels = sorted(set(t_all.tolist()))
-    p, r, f, s = precision_recall_fscore_support(t_all, p_all, labels=labels, zero_division=0)
+    p, r, f, s = precision_recall_fscore_support(t_all, p_all, labels=labels, average=None, zero_division=0)
     cm = confusion_matrix(y_true, y_pred, labels=list(range(NUM_CLASSES)))
     off = cm.copy()
     np.fill_diagonal(off, 0)

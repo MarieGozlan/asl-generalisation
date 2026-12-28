@@ -27,7 +27,7 @@ import numpy as np
 CONFIG_KEYS = [
     "input", "arch", "split", "augment", "hflip", "freeze", "two_phase_finetune",
     "selection_metric", "epochs", "lr", "dropout", "label_smoothing",
-    "weight_decay", "max_per_class", "img_size",
+    "weight_decay", "max_per_class", "img_size", "mix", "mix_alpha", "seed",
 ]
 
 

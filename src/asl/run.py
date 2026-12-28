@@ -38,7 +38,7 @@ from .data import (
     split,
     stable_seed,
 )
-from .engine import benchmark_latency, get_device, predict, set_seed, train
+from .engine import benchmark_latency, get_device, predict_proba, set_seed, train
 from .letters import NUM_CLASSES
 from .metrics import compute_metrics, plot_confusion, plot_curves, save_predictions
 from .models import ARCHS, build_model, count_params
@@ -201,12 +201,16 @@ def evaluate_set(model, inputs, samples, name, out, device, args, corruption=Non
     dl = DataLoader(ds, batch_size=args.batch_size * 2, shuffle=False,
                     num_workers=0 if (inputs.mode == "keypoints" or corruption is not None and inputs.mode != "image")
                     else args.workers)
-    y, p, conf, loss = predict(model, dl, device, precision=args.precision)
+    y, prob, loss = predict_proba(model, dl, device, precision=args.precision)
+    p, conf = prob.argmax(1), prob.max(1)
     m = compute_metrics(y, p, missing_labels)
     m.update(set=name, loss=loss, detection_rate=rate, **(extra or {}))
     safe = name.replace("/", "__")
     (out / "predictions").mkdir(exist_ok=True)
     save_predictions(out / "predictions" / f"{safe}.csv", keys, y, p, conf)
+    # Probabilités complètes, pour combiner plusieurs runs après coup (asl.ensemble).
+    np.savez_compressed(out / "predictions" / f"{safe}.npz", keys=np.asarray(keys), y=y,
+                        prob=prob.astype(np.float16), missing_labels=np.asarray(missing_labels, dtype=int))
     if figures and len(y):
         (out / "figures").mkdir(exist_ok=True)
         plot_confusion(y, p, out / "figures" / f"confusion__{safe}.png", title=f"{args.name} — {name}")
@@ -298,6 +302,7 @@ def run_once(args, out: Path) -> dict:
         precision=args.precision, two_phase=args.two_phase_finetune,
         phase1_epochs=args.phase1_epochs, selection_metric=args.selection_metric,
         dl_val_synth=dl_va_synth, dl_val_real=dl_va_real,
+        mix=args.mix, mix_alpha=args.mix_alpha,
     )
     train_time = time.time() - t0
     with open(out / "history.csv", "w", newline="") as f:
@@ -414,6 +419,10 @@ def parse_args(argv=None):
     a.add_argument("--weight-decay", type=float, default=1e-4)
     a.add_argument("--dropout", type=float, default=0.2)
     a.add_argument("--label-smoothing", type=float, default=0.0)
+    a.add_argument("--mix", default="none", choices=["none", "mixup", "cutmix"],
+                   help="mélange d'images en entraînement (images seulement)")
+    a.add_argument("--mix-alpha", type=float, default=None,
+                   help="paramètre de la loi Beta (défaut : 0.2 pour mixup, 1.0 pour cutmix)")
     a.add_argument("--patience", type=int, default=3, help="0 = pas d'arrêt anticipé")
     a.add_argument("--img-size", type=int, default=224)
     a.add_argument("--max-per-class", type=int, default=None, help="limiter les images d'entraînement par lettre")

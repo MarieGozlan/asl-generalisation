@@ -186,10 +186,42 @@ def _eval_validation(model, dl_val, device, precision: str, selection_metric: st
     )
 
 
+MIX_DEFAULT_ALPHA = {"mixup": 0.2, "cutmix": 1.0}
+
+
+def mix_batch(x: torch.Tensor, y: torch.Tensor, mode: str = "none", alpha: float | None = None):
+    """Mixup ou CutMix sur un batch d'images (cours 3, p. 68 à 70).
+
+    Renvoie (x mélangé, étiquettes a, étiquettes b, lambda). La perte vaut
+    lambda * perte(a) + (1 - lambda) * perte(b).
+    - mixup  : x = lambda * x_i + (1 - lambda) * x_j, avec lambda ~ Beta(alpha, alpha) ;
+    - cutmix : un rectangle de x_j est collé dans x_i ; lambda = part de x_i qui reste visible.
+    Sans effet (lambda = 1) si mode == "none" ou si x n'est pas un batch d'images.
+    """
+    if mode == "none" or x.dim() != 4 or x.size(0) < 2:
+        return x, y, y, 1.0
+    alpha = MIX_DEFAULT_ALPHA[mode] if alpha is None else alpha
+    lam = float(np.random.beta(alpha, alpha))
+    perm = torch.randperm(x.size(0), device=x.device)
+    if mode == "mixup":
+        return lam * x + (1 - lam) * x[perm], y, y[perm], lam
+    if mode == "cutmix":
+        h, w = x.shape[2:]
+        ch, cw = int(h * np.sqrt(1 - lam)), int(w * np.sqrt(1 - lam))
+        cy, cx = np.random.randint(h), np.random.randint(w)
+        y0, y1 = max(cy - ch // 2, 0), min(cy + ch // 2, h)
+        x0, x1 = max(cx - cw // 2, 0), min(cx + cw // 2, w)
+        x = x.clone()
+        x[:, :, y0:y1, x0:x1] = x[perm, :, y0:y1, x0:x1]
+        lam = 1 - (y1 - y0) * (x1 - x0) / (h * w)  # surface réellement collée
+        return x, y, y[perm], lam
+    raise ValueError(f"mélange inconnu : {mode}")
+
+
 def _run_phase(model, dl_train, dl_val, device, phase_id: int, start_epoch: int, num_epochs: int,
                lr: float, weight_decay: float, label_smoothing: float, patience: int,
                precision: str, selection_metric: str, dl_val_synth, dl_val_real,
-               best_score: float, best_state, checkpoint, log):
+               best_score: float, best_state, checkpoint, log, mix: str = "none", mix_alpha: float | None = None):
     amp_enabled, amp_dtype, use_scaler = resolve_amp(device, precision)
     crit = nn.CrossEntropyLoss(label_smoothing=label_smoothing)
     params = [p for p in model.parameters() if p.requires_grad]
@@ -224,9 +256,10 @@ def _run_phase(model, dl_train, dl_val, device, phase_id: int, start_epoch: int,
         for x, y in dl_train:
             x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
             opt.zero_grad(set_to_none=True)
+            x, y_a, y_b, lam = mix_batch(x, y, mix, mix_alpha)
             with torch.autocast(device.type, dtype=amp_dtype, enabled=amp_enabled):
                 logits = model(x)
-                loss = crit(logits, y)
+                loss = lam * crit(logits, y_a) + (1 - lam) * crit(logits, y_b)
             if use_scaler:
                 scaler.scale(loss).backward()
                 scaler.unscale_(opt)
@@ -243,7 +276,8 @@ def _run_phase(model, dl_train, dl_val, device, phase_id: int, start_epoch: int,
                 if sched is not None and sched.last_epoch + 1 < sched.total_steps:
                     sched.step()
             loss_sum += loss.item() * y.numel()
-            correct += (logits.argmax(1) == y).sum().item()
+            pred = logits.argmax(1)
+            correct += (lam * (pred == y_a).float() + (1 - lam) * (pred == y_b).float()).sum().item()
             n += y.numel()
 
         val_m = _eval_validation(model, dl_val, device, precision, selection_metric, dl_val_synth, dl_val_real)
@@ -286,7 +320,7 @@ def train(model, dl_train, dl_val, device, epochs=5, lr=1e-3, weight_decay=1e-4,
           patience=3, checkpoint=None, log=print, precision: str = "auto",
           two_phase: bool = False, phase1_epochs: int = 2,
           selection_metric: str = "val_acc", dl_val_synth=None, dl_val_real=None,
-          freeze_backbone: bool = False):
+          freeze_backbone: bool = False, mix: str = "none", mix_alpha: float | None = None):
     """Entraîne avec AdamW + OneCycleLR (1 phase classique, backbone gelé, ou 2 phases gel -> dégel)."""
     if len(dl_train) == 0:
         raise ValueError("Jeu d'entraînement vide (ou plus petit qu'un batch) : réduisez --batch-size.")
@@ -306,6 +340,7 @@ def train(model, dl_train, dl_val, device, epochs=5, lr=1e-3, weight_decay=1e-4,
         h1, best_score, best_state = _run_phase(
             model, dl_train, dl_val, device, 1, 1, epochs, lr, weight_decay, label_smoothing,
             patience, precision, selection_metric, dl_val_synth, dl_val_real, best_score, best_state, checkpoint, log,
+            mix, mix_alpha,
         )
         history.extend(h1)
     elif can_two_phase:
@@ -316,6 +351,7 @@ def train(model, dl_train, dl_val, device, epochs=5, lr=1e-3, weight_decay=1e-4,
         h1, best_score, best_state = _run_phase(
             model, dl_train, dl_val, device, 1, 1, ep1, lr, weight_decay, label_smoothing,
             0, precision, selection_metric, dl_val_synth, dl_val_real, best_score, best_state, checkpoint, log,
+            mix, mix_alpha,
         )
         history.extend(h1)
 
@@ -327,12 +363,14 @@ def train(model, dl_train, dl_val, device, epochs=5, lr=1e-3, weight_decay=1e-4,
         h2, best_score, best_state = _run_phase(
             model, dl_train, dl_val, device, 2, len(history) + 1, ep2, lr2, weight_decay, label_smoothing,
             patience, precision, selection_metric, dl_val_synth, dl_val_real, best_score, best_state, checkpoint, log,
+            mix, mix_alpha,
         )
         history.extend(h2)
     else:
         h1, best_score, best_state = _run_phase(
             model, dl_train, dl_val, device, 1, 1, epochs, lr, weight_decay, label_smoothing,
             patience, precision, selection_metric, dl_val_synth, dl_val_real, best_score, best_state, checkpoint, log,
+            mix, mix_alpha,
         )
         history.extend(h1)
 

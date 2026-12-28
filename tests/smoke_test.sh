@@ -12,6 +12,8 @@ done
 python -c "import sys; sys.path.insert(0, 'tests'); from make_fake_bases import fake_keypoints; fake_keypoints('$T/data/std', '$T/data/keypoints')" > /dev/null
 C="--no-pretrained --img-size 64 --batch-size 32 --arch mobilenet_v3_small --out-dir $T/runs --epochs 2 --workers 0"
 python -m asl.run --name img $C --train asl_alphabet --eval sign_mnist massey --corruptions all --severities 1 5 --corruption-max-images 50 | grep -E "TEST|AUTRE"
+for s in 0 1; do python -m asl.run --name mix_s$s $C --train asl_alphabet --eval massey --mix mixup --seed $s | grep -E "TEST|AUTRE"; done
+python -m asl.ensemble --runs "$T/runs/mix_s0" "$T/runs/mix_s1" --out "$T/runs/_ens" | tail -2
 python -m asl.run --name kp --input keypoints --train asl_alphabet --eval massey --out-dir $T/runs --epochs 5 | grep -E "TEST|AUTRE"
 python -m asl.run --name crop --input crop $C --train asl_alphabet sign_mnist --eval ieee_static | grep -E "TEST|AUTRE"
 python -m asl.run --name loso $C --train massey --split subject --loso | grep LOSO
