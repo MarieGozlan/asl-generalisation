@@ -57,26 +57,37 @@ def _model_file() -> Path:
     raise RuntimeError("Impossible de télécharger le modèle MediaPipe hand_landmarker.task")
 
 
-def _gamma(img: Image.Image, g: float) -> Image.Image:
-    """Correction gamma (g < 1 éclaircit les zones sombres, touche peu les zones claires)."""
+def _gamma(img: Image.Image, g: float | str) -> Image.Image:
+    """Correction gamma (g < 1 éclaircit les zones sombres, touche peu les zones claires).
+
+    g = "auto" : gamma adapté à l'image, choisi pour que ses zones sombres (20e centile
+    de luminosité) deviennent moyennement claires (0,5). Plus l'image est sombre, plus
+    la correction est forte ; une image déjà claire est peu modifiée.
+    """
     a = np.asarray(img).astype(np.float32) / 255.0
+    if g == "auto":
+        lum = np.asarray(img.convert("L")).astype(np.float32) / 255.0
+        dark = max(float(np.percentile(lum, 20)), 1e-3)
+        g = float(np.clip(np.log(0.5) / np.log(dark), 0.1, 1.0))
     return Image.fromarray((np.power(a, g) * 255).astype(np.uint8))
 
 
 # Cascade : si MediaPipe ne trouve pas la main, on réessaie sur des versions modifiées de l'image,
-# dans cet ordre, jusqu'au premier succès. Ordre et étapes choisis d'après la mesure du gain de chaque
-# étape sur ASL Alphabet (dont les images à contre-jour du test par blocs), ASL Alphabet Test et Sign MNIST.
-#   (nom, seuil de confiance, gamma ou None, marge relative, image retournée)
+# dans cet ordre, jusqu'au premier succès : d'abord les étapes au seuil normal, puis celles au seuil bas.
+# Étapes et ordre choisis sur des données de SÉLECTION, jamais de test : la validation par blocs
+# d'ASL Alphabet et la partie entraînement de Sign MNIST (inutilisée ailleurs). Critère : part des
+# images avec des points justes (jugés par le modèle points clés), en écartant les étapes qui donnent
+# surtout des points faux (seuil 0,1 sur l'image brute, image retournée, gamma 0,25 au seuil 0,1).
+#   (nom, seuil de confiance, gamma (nombre, "auto") ou None, marge relative, image retournée)
 CASCADE = [
     ("original", 0.3, None, 0.0, False),
-    ("gamma_0.4", 0.3, 0.4, 0.0, False),        # mains à contre-jour (silhouettes sombres)
-    ("seuil_0.1", 0.1, None, 0.0, False),
-    ("gamma_0.4_seuil_0.1", 0.1, 0.4, 0.0, False),
-    ("gamma_0.25_seuil_0.1", 0.1, 0.25, 0.0, False),
-    ("marge_0.5_seuil_0.1", 0.1, None, 0.5, False),  # main qui remplit l'image (Sign MNIST)
-    ("marge_0.75", 0.3, None, 0.75, False),
+    ("gamma_auto", 0.3, "auto", 0.0, False),     # mains à contre-jour (silhouettes sombres)
+    ("gamma_0.4", 0.3, 0.4, 0.0, False),
+    ("marge_0.75", 0.3, None, 0.75, False),     # main qui remplit l'image (Sign MNIST)
     ("marge_0.5_gamma_0.4_seuil_0.1", 0.1, 0.4, 0.5, False),
-    ("retournee_seuil_0.1", 0.1, None, 0.0, True),
+    ("marge_0.5_seuil_0.1", 0.1, None, 0.5, False),
+    ("gamma_0.4_seuil_0.1", 0.1, 0.4, 0.0, False),
+    ("gamma_auto_seuil_0.1", 0.1, "auto", 0.0, False),
 ]
 
 
