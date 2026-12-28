@@ -15,6 +15,7 @@ python -m asl.run --name img $C --train asl_alphabet --eval sign_mnist massey --
 for s in 0 1; do python -m asl.run --name mix_s$s $C --train asl_alphabet --eval massey --mix mixup --seed $s | grep -E "TEST|AUTRE"; done
 python -m asl.ensemble --runs "$T/runs/mix_s0" "$T/runs/mix_s1" --out "$T/runs/_ens" | tail -2
 python -m asl.run --name kp --input keypoints --train asl_alphabet --eval massey --out-dir $T/runs --epochs 5 | grep -E "TEST|AUTRE"
+python -m asl.combine --image "$T/runs/img" --keypoints "$T/runs/kp" | tail -2
 python -m asl.run --name crop --input crop $C --train asl_alphabet sign_mnist --eval ieee_static | grep -E "TEST|AUTRE"
 python -m asl.run --name loso $C --train massey --split subject --loso | grep LOSO
 python -m asl.evaluate --run "$T/runs/img" --bases ieee_static | tail -1
