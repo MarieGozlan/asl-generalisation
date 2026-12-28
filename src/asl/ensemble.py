@@ -6,7 +6,7 @@ Chaque run enregistre, pour chaque jeu évalué, les probabilités des 24 lettre
 rechargement des modèles.
 
 Pour ne pas attribuer à une technique un gain qui vient de l'ensemble (cours 5,
-p. 18), le tableau donne côte à côte : l'ensemble, la moyenne ± écart-type des
+p. 18), le tableau donne côte à côte : l'ensemble, la moyenne ± écart-type (n - 1) des
 modèles seuls, et le meilleur modèle seul.
 
     python -m asl.ensemble --runs runs/e4_aug_strong_s0 runs/e4_aug_strong_s1 runs/e4_aug_strong_s2 \\
@@ -66,9 +66,9 @@ def ensemble(runs: list[Path], out: Path | None = None) -> list[dict]:
             protocol=e.get("protocol"), corruption=e.get("corruption"), severity=e.get("severity"),
             n_modeles=len(runs), n=m["n"] + m["n_missing"],
             accuracy_ensemble=round(m["accuracy_all"], 4), f1_ensemble=round(m["f1_macro"], 4),
-            accuracy_seuls_moyenne=round(float(acc_s.mean()), 4), accuracy_seuls_ecart_type=round(float(acc_s.std()), 4),
+            accuracy_seuls_moyenne=round(float(acc_s.mean()), 4), accuracy_seuls_ecart_type=round(float(acc_s.std(ddof=1)), 4),
             accuracy_meilleur_seul=round(float(acc_s.max()), 4),
-            f1_seuls_moyenne=round(float(f1_s.mean()), 4), f1_seuls_ecart_type=round(float(f1_s.std()), 4),
+            f1_seuls_moyenne=round(float(f1_s.mean()), 4), f1_seuls_ecart_type=round(float(f1_s.std(ddof=1)), 4),
         ))
     if out is not None:
         out = Path(out)
