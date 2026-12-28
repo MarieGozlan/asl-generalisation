@@ -1,19 +1,4 @@
-"""Détection de la main avec MediaPipe : 21 points clés et boîte englobante.
-
-MediaPipe Hand Landmarker (Google) renvoie, pour chaque main détectée, 21 points
-(le poignet, puis 4 articulations par doigt, du bas jusqu'au bout) avec des
-coordonnées x, y normalisées dans l'image et une profondeur relative z.
-
-On s'en sert de deux façons :
-- mode "crop"      : la boîte autour des 21 points sert à recadrer l'image sur la main ;
-- mode "keypoints" : les 21 points, normalisés, sont l'entrée d'un petit réseau.
-
-La détection est lente (quelques dizaines d'images par seconde sur le processeur
-de Colab) : on la fait une fois par base et on garde le résultat dans
-data/keypoints/<base>.npz.
-
-    python -m asl.keypoints extract asl_alphabet --max-per-class 1000
-"""
+"""Détection de la main avec MediaPipe : 21 points clés, descripteurs géométriques 3D et boîte englobante."""
 
 from __future__ import annotations
 
@@ -36,6 +21,17 @@ MODEL_URLS = [
 MODEL_PATH = DATA_ROOT / "models" / "hand_landmarker.task"
 KP_ROOT = Path(os.environ.get("ASL_KEYPOINTS", DATA_ROOT / "keypoints"))
 WRIST, MIDDLE_MCP = 0, 9
+KEYPOINT_DIM = 92  # 63 coordonnées normalisées + 15 angles flexion + 4 angles écartement + 10 distances doigts
+
+FLEXION_TRIPLETS = [
+    (0, 1, 2), (1, 2, 3), (2, 3, 4),        # Pouce
+    (0, 5, 6), (5, 6, 7), (6, 7, 8),        # Index
+    (0, 9, 10), (9, 10, 11), (10, 11, 12),  # Majeur
+    (0, 13, 14), (13, 14, 15), (14, 15, 16),# Annulaire
+    (0, 17, 18), (17, 18, 19), (18, 19, 20) # Auriculaire
+]
+SPREAD_RAYS = [(2, 5), (5, 9), (9, 13), (13, 17)]
+FINGERTIP_PAIRS = [(i, j) for idx, i in enumerate((4, 8, 12, 16, 20)) for j in (4, 8, 12, 16, 20)[idx + 1:]]
 
 
 def _model_file() -> Path:
@@ -72,7 +68,7 @@ class HandDetector:
     def __call__(self, img: Image.Image):
         """Renvoie (landmarks [21, 3] ou None, boîte (x0, y0, x1, y1) normalisée ou None, main 'Left'/'Right')."""
         img = img.convert("RGB")
-        if min(img.size) < self.min_side:  # MediaPipe détecte mal les mains dans de très petites images
+        if min(img.size) < self.min_side:
             scale = self.min_side / min(img.size)
             img = img.resize((round(img.size[0] * scale), round(img.size[1] * scale)), Image.BILINEAR)
         mp_img = self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=np.ascontiguousarray(np.asarray(img)))
@@ -88,57 +84,85 @@ class HandDetector:
         self.landmarker.close()
 
 
-# ---------------------------------------------------------------------------
-# Normalisation des points : invariance à la position, à la taille et à la rotation dans le plan
-# ---------------------------------------------------------------------------
-def normalize_landmarks(lm: np.ndarray, rotate: bool = False) -> np.ndarray:
-    """[21, 3] -> vecteur de 63 nombres.
+def geometric_features_np(p: np.ndarray) -> np.ndarray:
+    """Calcule 29 invariants géométriques 3D sur les points normalisés [21, 3]."""
+    feats = []
+    for a, b, c in FLEXION_TRIPLETS:
+        v1 = p[a] - p[b]
+        v2 = p[c] - p[b]
+        denom = float(np.linalg.norm(v1) * np.linalg.norm(v2)) + 1e-6
+        feats.append(float(np.clip(np.dot(v1, v2) / denom, -1.0, 1.0)))
+    for i, j in SPREAD_RAYS:
+        v1 = p[i] - p[WRIST]
+        v2 = p[j] - p[WRIST]
+        denom = float(np.linalg.norm(v1) * np.linalg.norm(v2)) + 1e-6
+        feats.append(float(np.clip(np.dot(v1, v2) / denom, -1.0, 1.0)))
+    for i, j in FINGERTIP_PAIRS:
+        feats.append(float(np.linalg.norm(p[i] - p[j])))
+    return np.asarray(feats, dtype=np.float32)
 
-    - centré sur le poignet : la position de la main dans l'image ne compte plus ;
-    - divisé par la taille de la main (distance poignet - base du majeur) :
-      la distance à la caméra et la taille de la main ne comptent plus ;
-    - (option, désactivée) tourné pour que l'axe poignet -> majeur soit vertical.
-      On ne le fait pas par défaut : en ASL, l'orientation de la main distingue
-      certaines lettres (H horizontal / U vertical, P et Q pointés vers le bas).
-    """
+
+def _geometric_features_torch(p: torch.Tensor) -> torch.Tensor:
+    """Version PyTorch vectorisée des 29 invariants géométriques pour la data augmentation."""
+    idx_a = torch.tensor([t[0] for t in FLEXION_TRIPLETS], device=p.device)
+    idx_b = torch.tensor([t[1] for t in FLEXION_TRIPLETS], device=p.device)
+    idx_c = torch.tensor([t[2] for t in FLEXION_TRIPLETS], device=p.device)
+    v1 = p[idx_a] - p[idx_b]
+    v2 = p[idx_c] - p[idx_b]
+    flex = ((v1 * v2).sum(dim=-1) / (v1.norm(dim=-1) * v2.norm(dim=-1) + 1e-6)).clamp(-1.0, 1.0)
+
+    sp_i = torch.tensor([t[0] for t in SPREAD_RAYS], device=p.device)
+    sp_j = torch.tensor([t[1] for t in SPREAD_RAYS], device=p.device)
+    r1 = p[sp_i] - p[WRIST]
+    r2 = p[sp_j] - p[WRIST]
+    spread = ((r1 * r2).sum(dim=-1) / (r1.norm(dim=-1) * r2.norm(dim=-1) + 1e-6)).clamp(-1.0, 1.0)
+
+    tip_i = torch.tensor([t[0] for t in FINGERTIP_PAIRS], device=p.device)
+    tip_j = torch.tensor([t[1] for t in FINGERTIP_PAIRS], device=p.device)
+    dists = (p[tip_i] - p[tip_j]).norm(dim=-1)
+    return torch.cat([flex, spread, dists], dim=0)
+
+
+def normalize_landmarks(lm: np.ndarray, hand: str = "", rotate: bool = False, enriched: bool = True) -> np.ndarray:
+    """[21, 3] -> vecteur de 92 nombres (ou 63 si enriched=False)."""
     p = lm.astype(np.float32).copy()
     p -= p[WRIST]
     scale = np.linalg.norm(p[MIDDLE_MCP, :2]) + 1e-6
     p /= scale
+    if str(hand).strip().lower() == "left":
+        p[:, 0] = -p[:, 0]
     if rotate:
         vx, vy = p[MIDDLE_MCP, 0], p[MIDDLE_MCP, 1]
-        ang = np.arctan2(vx, -vy)  # angle par rapport à la verticale (vers le haut)
+        ang = np.arctan2(vx, -vy)
         c, s = np.cos(-ang), np.sin(-ang)
         x, y = p[:, 0].copy(), p[:, 1].copy()
         p[:, 0], p[:, 1] = c * x - s * y, s * x + c * y
-    return p.reshape(-1)
+    coords = p.reshape(-1)
+    if not enriched:
+        return coords
+    return np.concatenate([coords, geometric_features_np(p)], axis=0)
 
 
 def augment_features(x: torch.Tensor) -> torch.Tensor:
-    """Augmentation pour les points : petite rotation, changement d'échelle, bruit."""
-    p = x.view(21, 3).clone()
+    """Augmentation géométrique cohérente : rotation, échelle, bruit 3D puis recalcul des angles."""
+    enriched = x.numel() >= KEYPOINT_DIM
+    p = x[:63].view(21, 3).clone()
     ang = float(np.random.uniform(-0.25, 0.25))
     c, s = np.cos(ang), np.sin(ang)
     x0, y0 = p[:, 0].clone(), p[:, 1].clone()
     p[:, 0], p[:, 1] = c * x0 - s * y0, s * x0 + c * y0
     p *= float(np.random.uniform(0.9, 1.1))
     p += torch.randn_like(p) * 0.02
-    return p.view(-1)
+    if not enriched:
+        return p.view(-1)
+    return torch.cat([p.view(-1), _geometric_features_torch(p)], dim=0)
 
 
-# ---------------------------------------------------------------------------
-# Extraction et cache
-# ---------------------------------------------------------------------------
 def cache_path(base: str) -> Path:
     return KP_ROOT / f"{base}.npz"
 
 
 def extract(base: str, max_per_class: int | None = None, std_root: Path = STD_ROOT, overwrite: bool = False):
-    """Détecte la main dans les images d'une base et enregistre le résultat.
-
-    Les images déjà traitées (cache existant) ne sont pas recalculées : on peut
-    relancer après une coupure, ou étendre le cache à plus d'images.
-    """
     from .data import load_base
 
     samples = load_base(base, std_root, max_per_class)
@@ -178,30 +202,30 @@ def _save(path: Path, done: dict):
     tmp.replace(path)
 
 
-def load_cache(base: str, raw: bool = False):
-    """raw=True : {clé: (landmarks|None, boîte|None, main)} ; sinon (features, boîtes) pour les images détectées."""
+def load_cache(base: str, raw: bool = False, enriched: bool = True):
     path = cache_path(base)
     if not path.exists():
         raise FileNotFoundError(f"Pas de points clés pour {base}. Lancez : python -m asl.keypoints extract {base}")
     z = np.load(path, allow_pickle=False)
+    hands_arr = z["hands"] if "hands" in z.files else [""] * len(z["keys"])
     if raw:
         out = {}
-        for k, lm, box, hand in zip(z["keys"], z["landmarks"], z["boxes"], z["hands"]):
+        for k, lm, box, hand in zip(z["keys"], z["landmarks"], z["boxes"], hands_arr):
             ok = not np.isnan(lm).any()
             out[str(k)] = (lm if ok else None, tuple(box) if ok else None, str(hand))
         return out
     feats, boxes = {}, {}
-    for k, lm, box in zip(z["keys"], z["landmarks"], z["boxes"]):
+    for k, lm, box, hand in zip(z["keys"], z["landmarks"], z["boxes"], hands_arr):
         if not np.isnan(lm).any():
-            feats[str(k)] = normalize_landmarks(lm)
+            feats[str(k)] = normalize_landmarks(lm, hand=str(hand), enriched=enriched)
             boxes[str(k)] = tuple(float(v) for v in box)
     return feats, boxes
 
 
-def load_many(bases):
+def load_many(bases, enriched: bool = True):
     feats, boxes = {}, {}
     for b in bases:
-        f, bx = load_cache(b)
+        f, bx = load_cache(b, enriched=enriched)
         feats.update(f)
         boxes.update(bx)
     return feats, boxes

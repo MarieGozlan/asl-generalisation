@@ -24,9 +24,15 @@ from .run import Inputs, Logger, evaluate_set, run_corruptions
 
 def load_run(run_dir: Path, device):
     ckpt = torch.load(run_dir / "model.pt", map_location=device)
-    cfg = argparse.Namespace(**ckpt["config"])
+    cfg_dict = dict(ckpt["config"])
+    for _k, _v in {"pad_to_square": False, "hflip": False, "precision": "auto",
+                   "corruption_max_images": 1200, "workers": 2, "batch_size": 64,
+                   "img_size": 224, "dropout": 0.2}.items():
+        cfg_dict.setdefault(_k, _v)
+    cfg = argparse.Namespace(**cfg_dict)
+    in_feat = int(ckpt['state_dict']['net.0.weight'].shape[1]) if cfg.input == 'keypoints' and 'net.0.weight' in ckpt['state_dict'] else 92
     model = build_model(cfg.input, cfg.arch, NUM_CLASSES, pretrained=False, dropout=cfg.dropout,
-                        freeze=False).to(device)
+                        freeze=False, in_features=in_feat).to(device)
     model.load_state_dict(ckpt["state_dict"])
     model.eval()
     return model, cfg

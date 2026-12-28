@@ -186,7 +186,7 @@ def build_cnn(name: str, num_classes: int, pretrained: bool = True, dropout: flo
 class KeypointMLP(nn.Module):
     """Perceptron multicouche sur landmarks MediaPipe -> 24 lettres."""
 
-    def __init__(self, num_classes: int, in_features: int = 63, hidden: int = 256, dropout: float = 0.3):
+    def __init__(self, num_classes: int, in_features: int = 92, hidden: int = 256, dropout: float = 0.3):
         super().__init__()
         self.in_dim = in_features
         self.net = nn.Sequential(
@@ -199,9 +199,9 @@ class KeypointMLP(nn.Module):
         return self.net(x)
 
 
-def build_model(input_mode: str, arch: str, num_classes: int, pretrained=True, dropout=0.2, freeze=False):
+def build_model(input_mode: str, arch: str, num_classes: int, pretrained=True, dropout=0.2, freeze=False, in_features: int = 92):
     if input_mode == "keypoints":
-        return KeypointMLP(num_classes, dropout=max(dropout, 0.1))
+        return KeypointMLP(num_classes, in_features=in_features, dropout=max(dropout, 0.1))
     return build_cnn(arch, num_classes, pretrained, dropout, freeze)
 
 

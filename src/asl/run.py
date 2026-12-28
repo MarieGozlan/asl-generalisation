@@ -342,8 +342,13 @@ def run_once(args, out: Path) -> dict:
             evals += run_corruptions(model, inputs, corr_samples, b0, out, device, args, log)
 
     best_val_acc = max((h["val_acc"] for h in history), default=0.0)
+    try:
+        import subprocess as _sp
+        _git_hash = _sp.check_output(['git', 'rev-parse', '--short', 'HEAD'], cwd=Path(__file__).resolve().parents[2], text=True).strip()
+    except Exception:
+        _git_hash = None
     results = dict(
-        name=args.name, config=cfg, best_epoch=best_epoch,
+        name=args.name, git_commit=_git_hash, config=cfg, best_epoch=best_epoch,
         best_val_acc=best_val_acc, best_val_score=best_val,
         selection_metric=args.selection_metric,
         train_seconds=train_time, n_train=len(train_s), n_val=len(val_s),
