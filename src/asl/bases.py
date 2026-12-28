@@ -56,6 +56,7 @@ IMG_EXT = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 #   include     : sous-chaîne qui doit figurer dans le chemin (optionnel)
 #   exclude     : sous-chaînes qui excluent un chemin (insensible à la casse)
 #   max_size    : côté max (px) pour pré-redimensionner les grosses images (optionnel)
+#   dedup_md5   : ne garder qu'une copie des fichiers identiques octet pour octet (optionnel)
 #   mnist_splits: splits CSV retenus pour sign_mnist (par défaut ["test"])
 #   default_split / is_synthetic : métadonnées pour dataset_manifest.csv
 # ---------------------------------------------------------------------------
@@ -71,6 +72,9 @@ BASES = {
         kaggle="danrasband/asl-alphabet-test",
         source="https://www.kaggle.com/datasets/danrasband/asl-alphabet-test",
         label_from="folder", person_regex=None,
+        # L'archive Kaggle contient le même dossier en double (dossier imbriqué) :
+        # sans dédoublonnage, chaque image est comptée deux fois (60 par lettre au lieu de 30).
+        dedup_md5=True,
         default_split="audit", is_synthetic=False,
         note="870+ images, à auditer en MD5 contre ASL Alphabet et Agrégé.",
     ),
@@ -222,6 +226,7 @@ def prepare_files(name: str, raw: Path, out: Path, cfg: dict) -> Counter:
     raw = Path(raw)
     excludes = [x.lower() for x in cfg.get("exclude", [])]
     max_size = cfg.get("max_size")
+    seen_md5: set[str] = set()
     for f in sorted(raw.rglob("*")):
         if f.suffix.lower() not in IMG_EXT or not f.is_file():
             continue
@@ -241,6 +246,12 @@ def prepare_files(name: str, raw: Path, out: Path, cfg: dict) -> Counter:
         if letter is None:
             counts["_ignorées"] += 1
             continue
+        if cfg.get("dedup_md5"):
+            h = file_md5(f)
+            if h in seen_md5:
+                counts["_doublons_md5"] += 1
+                continue
+            seen_md5.add(h)
         person = _person(cfg, rel)
         ext = ".jpg" if max_size else f.suffix.lower()
         dst = out / letter / f"{person}__{_safe(str(rel.with_suffix('')))}{ext}"
@@ -373,7 +384,10 @@ def prepare(name: str, raw: Path | None = None, out_root: Path = STD_ROOT, cfg: 
     else:
         counts = prepare_files(name, raw, out, cfg)
     ignored = counts.pop("_ignorées", 0)
+    dups = counts.pop("_doublons_md5", 0)
     report(name, out_root)
+    if dups:
+        print(f"  ({dups} fichiers identiques écartés : une seule copie gardée)")
     if ignored:
         print(f"  ({ignored} images ignorées : J, Z, chiffres, space/del/nothing ou nom non reconnu)")
     if not counts:
