@@ -9,8 +9,9 @@ prise de vue ? Quelles approches améliorent cette robustesse ?
 
 Le protocole complet et les points à commenter sont dans [`docs/protocole.md`](docs/protocole.md).
 Les résultats sont rangés dans [`resultats/`](resultats/) (voir [`resultats/README.md`](resultats/README.md)).
-Le brouillon du rapport (LaTeX, 6 à 8 pages selon les consignes du cours) est dans [`rapport/`](rapport/) :
-`rapport.tex`, `references.bib` et le PDF compilé (`cd rapport && tectonic rapport.tex`, ou Overleaf).
+Le rapport final (LaTeX, format CVPR du cours) est dans [`rapport/`](rapport/) : le PDF
+[`rapport_cvpr.pdf`](rapport/rapport_cvpr.pdf), sa source `rapport_cvpr.tex`, `references.bib` et les figures
+(compilation : `cd rapport && tectonic rapport_cvpr.tex`, ou Overleaf).
 
 ---
 
