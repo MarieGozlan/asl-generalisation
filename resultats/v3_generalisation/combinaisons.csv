@@ -15,3 +15,11 @@ Image recadrée (augmentation forte) + points clés,Test par blocs (ASL Alphabet
 Image recadrée (augmentation forte) + points clés,ASL Alphabet Test,1.0,69.0,90.0,90.0,88.8
 Image recadrée (augmentation forte) + points clés,ASL-HG,0.9995,61.4,70.0,70.0,69.6
 Image recadrée (augmentation forte) + points clés,Sign MNIST (cas limite),0.6194,37.9,16.5,34.2,38.0
+Image (label smoothing) + points clés,Test par blocs (ASL Alphabet),0.7847,89.9,70.3,87.7,92.4
+Image (label smoothing) + points clés,ASL Alphabet Test,1.0,67.6,90.0,90.0,89.3
+Image (label smoothing) + points clés,ASL-HG,0.9995,60.4,70.0,70.0,69.3
+Image (label smoothing) + points clés,Sign MNIST (cas limite),0.6194,21.1,16.5,22.2,24.2
+Image (augmentation forte + label smoothing) + points clés,Test par blocs (ASL Alphabet),0.7847,97.5,70.3,90.6,97.6
+Image (augmentation forte + label smoothing) + points clés,ASL Alphabet Test,1.0,59.3,90.0,90.0,88.8
+Image (augmentation forte + label smoothing) + points clés,ASL-HG,0.9995,59.3,70.0,70.0,70.4
+Image (augmentation forte + label smoothing) + points clés,Sign MNIST (cas limite),0.6194,41.6,16.5,31.9,37.3

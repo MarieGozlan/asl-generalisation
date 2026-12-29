@@ -51,13 +51,13 @@ changement de représentation, en classant les 21 points de la main extraits par
 de détection que nous proposons pour retrouver les mains mal éclairées ; (iii) la combinaison des deux
 modèles. L'augmentation photométrique (+7 points sur ASL-HG, +27 sur Sign MNIST, et une nette robustesse
 aux dégradations) et le label smoothing (+16 points sur ASL Alphabet Test, +10 sur ASL-HG) sont les
-techniques les plus efficaces pour le modèle image ; les points clés généralisent le mieux (88,6\,\% sur
+techniques les plus efficaces pour le modèle image, mais elles ne s'additionnent pas ; les points clés généralisent le mieux (88,6\,\% sur
 ASL Alphabet Test, 69,3\,\% sur ASL-HG, 96\,\% sur une personne inconnue d'ASL-HG) ; leur combinaison avec
 le modèle image donne le meilleur compromis. Les résultats principaux sont moyennés sur trois graines. Enfin, nous levons la limite d'une base unique par un entraînement multi-domaines (55\,\% réel, 45\,\%
 synthétique) combinant architectures modernes (ConvNeXt-Tiny, DINOv2) et points clés géométriques enrichis
 à 92 dimensions : la fusion tardive calibrée sur validation externe ($\alpha = 0{,}35$) atteint 80,2\,\% sur
-de vraies photos hors domaine (Roboflow) et 82,1\,\% sur les 10 signeurs d'ASL-HG, tout en résolvant la
-chute sur le signeur atypique P3.
+de vraies photos hors domaine (Roboflow) et 82,1\,\% sur les 10 signeurs d'ASL-HG, sans effondrement sur le
+signeur atypique P3.
 \end{abstract}
 
 % =========================================================================================================
@@ -146,6 +146,10 @@ smartphone, le plus souvent devant un mur clair ; nous utilisons les images brut
 (12\,000 images).
 \item \textbf{Sign Language MNIST}~\cite{kaggle_signmnist} : 7\,172 images de test de 28$\times$28 pixels en
 niveaux de gris, main recadrée au plus près. Très éloignée des autres bases, elle sert de \emph{cas limite}.
+\item \textbf{Synthetic ASL Alphabet}~\cite{kaggle_synthetic_asl} et \textbf{ASL Letters}
+(Roboflow)~\cite{roboflow_asl_letters} : utilisées seulement dans l'extension multi-domaines
+(sections~\ref{sec:methode-multidomaine} et~\ref{sec:multidomaine}). La première, faite de rendus 3D, complète
+l'entraînement ; la seconde, faite de vraies photos variées, sert de validation et de test.
 \end{itemize}
 
 \begin{figure}[t]
@@ -210,6 +214,7 @@ $x_a$ ($\lambda \sim \mathrm{Beta}(1,1)$, recalculé d'après la surface réelle
 ($10^{-3}$), puis tout le réseau ($10^{-4}$).
 
 \subsection{Points clés et cascade de détection}
+\label{sec:pointscles}
 
 MediaPipe Hand Landmarker~\cite{zhang2020mediapipehands} renvoie 21 points $p_j = (x_j, y_j, z_j)$. Ils sont
 centrés sur le poignet $p_0$ et divisés par la taille de la main (distance du poignet à la base du majeur
@@ -252,12 +257,39 @@ p^{\mathrm{img}}(x) & \text{sinon,} \end{cases}
 \end{equation}
 et la lettre prédite est $\hat{y} = \arg\max_k p_k(x)$.
 
+\subsection{Extension multi-domaines}
+\label{sec:methode-multidomaine}
+
+Pour lever les limites d'un entraînement mono-base, nous construisons aussi un pipeline multi-domaines réunissant
+ASL Alphabet (réel) et Synthetic ASL Alphabet~\cite{kaggle_synthetic_asl} (21\,600 rendus 3D variés,
+pré-redimensionnés en 256$\times$256), échantillonnés à hauteur de 55\,\% réel et 45\,\% synthétique
+(24\,000 images par époque, 1\,000 par lettre). L'hygiène des données associe un audit MD5 (zéro fuite
+inter-bases) à une déduplication perceptuelle par empreinte \emph{dHash} 64 bits (distance de Hamming
+$\le 4$, 878 quasi-doublons écartés). Les modèles sont sélectionnés sur un critère équilibré
+$\text{Score}_{50/50} = \tfrac{1}{2}(\text{F1}_{\text{synth}} + \text{F1}_{\text{réel}})$ calculé sur
+2\,400 images synthétiques et 132 vraies photos issues de Roboflow~\cite{roboflow_asl_letters} (boîte
+englobante $+15\,\%$), puis évalués en une passe sur trois domaines jamais vus : Roboflow Test (520 vraies
+photos), ASL-HG complet (23\,553 images uniques ; 11\,786 alignées avec le cache MediaPipe pour les modèles
+squelettiques) et Sign MNIST (7\,172 images). Les entraînements sont menés sur GPU T4 en précision mixte
+\texttt{fp16} (1 graine) avec augmentation forte, \emph{label smoothing} ($\varepsilon=0{,}05$) et
+fine-tuning en deux phases (2 époques tête seule, 6 époques dégel complet).
+
+\paragraph{Points clés enrichis (92D) et fusion tardive calibrée.}
+Aux 63 coordonnées normalisées de la section~\ref{sec:pointscles}, nous ajoutons 29 descripteurs géométriques invariants à
+l'échelle et à la rotation 3D : 15 angles de flexion inter-phalanges, 4 angles d'écartement entre doigts et
+10 distances entre extrémités, complétés par une normalisation de symétrie main gauche $\to$ droite. Le
+classifieur hybride combine ensuite \texttt{ConvNeXt-Tiny} et ce MLP 92D selon
+$p(x) = (1-\alpha)\,p^{\mathrm{cnn}}(x) + \alpha\,p^{\mathrm{kp}}(x)$ si MediaPipe détecte la main, et
+bascule sur $p^{\mathrm{cnn}}(x)$ sinon ; le poids optimal $\alpha = 0{,}35$ est calibré sur la validation
+externe ($\text{Score}_{50/50}$).
+
 % =========================================================================================================
 \section{Expériences}
 
 Les entraînements principaux ont été faits sur un Mac (puce Apple, PyTorch) : un modèle image demande de 25
 à 40 minutes, un modèle à points clés moins d'une minute. L'étude préliminaire (tableau~\ref{tab:hyper}) a
-été faite sur Google Colab (GPU T4).
+été faite sur Google Colab (GPU T4), comme les entraînements multi-domaines
+(section~\ref{sec:multidomaine}).
 
 \subsection{La chute de performance hors de la base d'entraînement}
 \label{sec:chute}
@@ -285,6 +317,8 @@ Configuration & Test par blocs & ASL Alphabet Test & ASL-HG & Sign MNIST (cas li
 Image, sans augmentation (référence) & 74,3\ppm{}2,4 & 49,9\ppm{}2,7 & 49,5\ppm{}1,1 & 14,3\ppm{}0,7 \\
 Image, augmentation forte & \textbf{96,3\ppm{}0,8} & 50,7\ppm{}2,5 & 56,8\ppm{}2,1 & \textbf{41,5\ppm{}2,8} \\
 Image, label smoothing & 87,9\ppm{}1,7 & 66,2\ppm{}3,6 & 59,5\ppm{}0,5 & 16,6\ppm{}5,7 \\
+Image, augm. forte + label smoothing & 95,9\ppm{}0,7 & 55,1\ppm{}2,1 & 57,5\ppm{}1,2 & 37,7\ppm{}5,6 \\
+Image, augm. forte + deux phases & 93,8\ppm{}0,9 & 58,9\ppm{}1,9 & 51,4\ppm{}2,5 & 40,6\ppm{}3,1 \\
 Image recadrée & 74,6\ppm{}4,4 & 58,3\ppm{}5,7 & 50,9\ppm{}1,5 & 11,2\ppm{}6,1 \\
 Image recadrée, augmentation forte & 94,5\ppm{}0,4 & 64,8\ppm{}1,9 & 57,7\ppm{}3,6 & 35,4\ppm{}2,1 \\
 Points clés (cascade) & 69,7\ppm{}0,2 & \textbf{88,6\ppm{}1,4} & 69,3\ppm{}1,4 & 16,2\ppm{}0,1 \\
@@ -308,7 +342,6 @@ Référence, 8 époques & 83,8 & 49,3 & 45,0 & 16,7 \\
 Augmentation légère & 59,6 & 49,0 & 54,0 & 11,9 \\
 Augm. forte + Mixup & 96,9 & 48,5 & 49,1 & 33,4 \\
 Augm. forte + CutMix & 84,7 & 45,7 & 39,8 & 29,6 \\
-Augm. forte + deux phases & 92,7 & 61,0 & 53,0 & 42,2 \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -330,27 +363,32 @@ occultation ($-22$) et sous flou ($-10$). Avec l'augmentation forte, il ne perd 
 obscurité et basse résolution. Le flou, la variation de luminosité et l'effacement figurent dans
 l'augmentation : pour ces dégradations, le modèle a vu des transformations semblables. Le gain en basse
 résolution et sous flou de bougé, absents de l'augmentation, est l'indice le plus solide d'une meilleure
-robustesse.
+robustesse. Le modèle à label smoothing part de plus haut (61,6\,\%) et le reste sous la plupart des
+dégradations, mais il perd 11 points en basse résolution et 26 sous occultation, là où les modèles avec
+augmentation forte ne perdent presque rien ; les deux techniques protègent donc contre des dégradations
+différentes.
 
 \begin{table}[t]
 \centering
 \caption{Robustesse sur ASL-HG : accuracy (\%) sur 480 images dégradées (niveau 3 sur 5), modèle image,
-3 graines.}
+moyenne sur 3 graines (écarts-types de 0,6 à 5,6 points, dans le dépôt). LS : label smoothing.}
 \label{tab:robustesse}
 \small
-\begin{tabular}{lcc}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcccc}
 \toprule
-Dégradation & Sans augm. & Augm. forte \\
+& Sans & Augm. & & Augm. \\
+Dégradation & augm. & forte & LS & forte + LS \\
 \midrule
-Aucune (même sous-ensemble) & 51,3\ppm{}2,1 & 57,8\ppm{}0,8 \\
-Basse résolution & 24,7\ppm{}1,8 & 56,3\ppm{}3,1 \\
-Flou & 41,3\ppm{}2,8 & 59,3\ppm{}1,5 \\
-Flou de bougé & 39,8\ppm{}2,3 & 57,2\ppm{}1,9 \\
-Occultation & 29,0\ppm{}1,8 & 45,0\ppm{}0,8 \\
-Recadrage (main coupée) & 39,5\ppm{}1,9 & 51,5\ppm{}1,7 \\
-Sous-exposition & 52,2\ppm{}5,6 & 59,3\ppm{}1,3 \\
-Bruit & 55,0\ppm{}1,0 & 59,7\ppm{}1,6 \\
-Compression JPEG & 49,4\ppm{}3,9 & 53,5\ppm{}0,8 \\
+Aucune (même sous-ens.) & 51,3 & 57,8 & \textbf{61,6} & 58,8 \\
+Basse résolution & 24,7 & 56,3 & 50,1 & \textbf{56,8} \\
+Flou & 41,3 & 59,3 & \textbf{60,6} & 60,1 \\
+Flou de bougé & 39,8 & 57,2 & 58,1 & \textbf{58,5} \\
+Occultation & 29,0 & 45,0 & 36,0 & \textbf{45,7} \\
+Recadrage (main coupée) & 39,5 & 51,5 & \textbf{58,3} & 54,0 \\
+Sous-exposition & 52,2 & 59,3 & \textbf{65,5} & 59,5 \\
+Bruit & 55,0 & 59,7 & \textbf{63,1} & 59,9 \\
+Compression JPEG & 49,4 & 53,5 & \textbf{60,7} & 56,4 \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -366,8 +404,20 @@ sens. En revanche, il n'aide pas sur Sign MNIST, où seule l'augmentation photom
 
 \paragraph{Mixup, CutMix, deux phases.} Ajoutés à l'augmentation forte, Mixup et CutMix ne font pas mieux,
 et CutMix dégrade nettement les résultats : coller un morceau d'une autre image peut cacher les doigts,
-alors que c'est leur configuration qui définit la lettre. Le fine-tuning en deux phases améliore ASL
-Alphabet Test (61,0\,\%) mais pas ASL-HG ; avec une seule graine, ce résultat reste à confirmer.
+alors que c'est leur configuration qui définit la lettre. Le fine-tuning en deux phases, répété sur
+3 graines (tableau~\ref{tab:principal}), a un effet contrasté : par rapport à l'augmentation forte seule,
+il gagne 8 points sur ASL Alphabet Test (58,9\ppm{}1,9 contre 50,7\ppm{}2,5\,\%) mais en perd 5 sur ASL-HG
+(51,4\ppm{}2,5 contre 56,8\ppm{}2,1\,\%). Il ne constitue donc pas une amélioration générale.
+
+\paragraph{Augmentation forte et label smoothing ensemble.} Les deux techniques les plus efficaces ne
+s'additionnent pas. Ensemble (tableau~\ref{tab:principal}), elles donnent 55,1\ppm{}2,1\,\% sur ASL
+Alphabet Test et 57,5\ppm{}1,2\,\% sur ASL-HG : 4 points de mieux que l'augmentation forte seule sur ASL
+Alphabet Test, mais 11 points de moins que le label smoothing seul (66,2\,\%). Sur ASL-HG, les trois
+configurations sont proches (56,8 à 59,5\,\%), et sur Sign MNIST l'augmentation forte garde l'essentiel de
+son effet (37,7 contre 41,5\,\%, dans la marge des écarts-types). Autrement dit, quand l'augmentation forte
+est présente, le label smoothing n'apporte plus grand-chose sur les images propres ; nous n'avons testé
+que $\varepsilon = 0{,}1$. La combinaison garde en revanche la robustesse de l'augmentation forte en basse
+résolution et sous occultation (tableau~\ref{tab:robustesse}), que le label smoothing seul n'a pas.
 
 \paragraph{Hyperparamètres.} L'étude préliminaire (tableau~\ref{tab:hyper}, une graine) montre que les
 réglages classiques déplacent peu le score sur les autres bases. Un taux d'apprentissage plus élevé
@@ -440,8 +490,9 @@ variation entre personnes. L'analyse du cas atypique P3 (35,5\,\% en LOSO ResNet
 MediaPipe détecte 99,2\,\% de mains droites sur P3, comme sur les 9 autres signeurs. Les matrices de
 confusion montrent un effondrement vers la lettre B (80 à 98\,\% des lettres R, X, P, O, G, H, U), lié au
 cadrage et à l'éclairage propres à P3. En entraînement multi-domaines (section~\ref{sec:multidomaine}),
-ConvNeXt-Tiny remonte P3 à 78,5\,\% (+43 points) sans avoir vu ASL-HG, ramenant la dispersion sur P1--P10 à
-81,2\ppm{}5,0\,\%.
+ConvNeXt-Tiny atteint 78,5\,\% sur P3 sans avoir vu ASL-HG, et la dispersion sur P1--P10 tombe à
+81,2\ppm{}5,0\,\%. Les protocoles diffèrent (LOSO d'un côté, autre base d'entraînement de l'autre) : la
+comparaison est indicative. Notons que le modèle à points clés, en LOSO, obtient déjà 86,7\,\% sur P3.
 
 \subsection{Combinaison image + points clés}
 \label{sec:combinaison}
@@ -460,9 +511,11 @@ de chaque côté (accuracy, \%). Première ligne : part des images où la main e
 Main détectée (cascade) & 78,5 & 100 & 99,95 & 61,9 \\
 \midrule
 Image (augm. forte) seule & 96,9 & 53,5 & 59,9 & \textbf{45,1} \\
-Points clés seuls & 70,3 & \textbf{90,0} & \textbf{70,0} & 16,5 \\
+Points clés seuls & 70,3 & \textbf{90,0} & 70,0 & 16,5 \\
 Combinaison & \textbf{98,0} & 86,9 & 69,9 & 43,9 \\
-Combinaison, image recadrée & 95,5 & 88,8 & 69,6 & 38,0 \\
+Comb., image recadrée & 95,5 & 88,8 & 69,6 & 38,0 \\
+Comb., image LS & 92,4 & 89,3 & 69,3 & 24,2 \\
+Comb., image forte + LS & 97,6 & 88,8 & \textbf{70,4} & 37,3 \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -472,41 +525,30 @@ main n'est pas détectée (test par blocs, Sign MNIST), les points clés portent
 photos. La combinaison n'est jamais à plus de 3,1 points du meilleur des deux modèles, et la dépasse sur le
 test par blocs : c'est le meilleur compromis sur l'ensemble des bases. Ici, chaque modèle est l'ensemble de
 ses 3 graines (moyenne des probabilités), ce qui explique des scores légèrement supérieurs à ceux du
-tableau~\ref{tab:principal}.
+tableau~\ref{tab:principal}. Prendre pour modèle image celui à label smoothing, pourtant le meilleur seul
+sur les vraies photos, ne change presque rien sur ASL Alphabet Test (89,3\,\%) et fait perdre 20 points sur
+Sign MNIST : dans la combinaison, le modèle image compte surtout là où les points clés échouent (main non
+détectée), et c'est l'augmentation forte qui le rend bon dans ces cas-là.
 
 \subsection{Passage à l'échelle multi-domaines, architectures modernes et hybride 92D}
 \label{sec:multidomaine}
 
-Pour lever les limites d'un entraînement mono-base, nous construisons un pipeline multi-domaines réunissant
-ASL Alphabet (réel) et Synthetic ASL Alphabet~\cite{kaggle_synthetic_asl} (21\,600 rendus 3D variés,
-pré-redimensionnés en 256$\times$256), échantillonnés à hauteur de 55\,\% réel et 45\,\% synthétique
-(24\,000 images par époque, 1\,000 par lettre). L'hygiène des données associe un audit MD5 (zéro fuite
-inter-bases) à une déduplication perceptuelle par empreinte \emph{dHash} 64 bits (distance de Hamming
-$\le 4$, 878 quasi-doublons écartés). Les modèles sont sélectionnés sur un critère équilibré
-$\text{Score}_{50/50} = \tfrac{1}{2}(\text{F1}_{\text{synth}} + \text{F1}_{\text{réel}})$ calculé sur
-2\,400 images synthétiques et 132 vraies photos issues de Roboflow~\cite{roboflow_asl_letters} (boîte
-englobante $+15\,\%$), puis évalués en une passe sur trois domaines jamais vus : Roboflow Test (520 vraies
-photos), ASL-HG complet (23\,553 images uniques ; 11\,786 alignées avec le cache MediaPipe pour les modèles
-squelettiques) et Sign MNIST (7\,172 images). Les entraînements sont menés sur GPU T4 en précision mixte
-\texttt{fp16} (1 graine) avec augmentation forte, \emph{label smoothing} ($\varepsilon=0{,}05$) et
-fine-tuning en deux phases (2 époques tête seule, 6 époques dégel complet).
-
-\paragraph{Points clés enrichis (92D) et fusion tardive calibrée.}
-Aux 63 coordonnées normalisées de la section~3.4, nous ajoutons 29 descripteurs géométriques invariants à
-l'échelle et à la rotation 3D : 15 angles de flexion inter-phalanges, 4 angles d'écartement entre doigts et
-10 distances entre extrémités, complétés par une normalisation de symétrie main gauche $\to$ droite. Le
-classifieur hybride combine ensuite \texttt{ConvNeXt-Tiny} et ce MLP 92D selon
-$p(x) = (1-\alpha)\,p^{\mathrm{cnn}}(x) + \alpha\,p^{\mathrm{kp}}(x)$ si MediaPipe détecte la main, et
-bascule sur $p^{\mathrm{cnn}}(x)$ sinon ; le poids optimal $\alpha = 0{,}35$ est calibré sur la validation
-externe ($\text{Score}_{50/50}$).
+Les modèles de la section~\ref{sec:methode-multidomaine} sont évalués sur trois domaines jamais vus
+(tableau~\ref{tab:multidomaine}). Contrairement à la partie mono-base, ils sont entraînés avec retournement
+horizontal (la normalisation main gauche $\to$ droite des points clés joue le même rôle). Un contrôle sans
+retournement sur EfficientNet-B0 donne des scores légèrement supérieurs (59,6 / 74,6 / 52,1\,\% contre
+59,2 / 73,1 / 50,6\,\%), un écart trop faible pour conclure avec une seule graine, mais qui va dans le
+sens de notre choix de ne pas retourner les images.
 
 \begin{table*}[t]
 \centering
 \caption{Benchmark multi-domaines (mix 55\,\% réel / 45\,\% synthétique, augmentation forte, 1 graine).
 Accuracy (\%) sur trois domaines jamais vus, robustesse moyenne sur 24 tests de corruptions sur Roboflow
-(8 dégradations $\times$ niveaux 1, 3, 5) et latence médiane (\emph{batch size} 1).}
+(8 dégradations $\times$ niveaux 1, 3, 5) et latence médiane (\emph{batch size} 1). Les latences ne comptent pas la détection MediaPipe, nécessaire au MLP 92D et
+à l'hybride.}
 \label{tab:multidomaine}
 \small
+\setlength{\tabcolsep}{3.5pt}
 \begin{tabular}{llccccc}
 \toprule
 Modèle & Stratégie & Roboflow (520) & ASL-HG & Sign MNIST & Rob. 24 & Latence GPU / CPU \\
@@ -514,13 +556,14 @@ Modèle & Stratégie & Roboflow (520) & ASL-HG & Sign MNIST & Rob. 24 & Latence 
 Custom CNN (1,2\,M) & \emph{From scratch}, 55/45 & 26,0 & 43,3 & 15,3 & -- & \textbf{3,5} / 83,1\,ms \\
 EfficientNet-B0 (4,0\,M) & Réel seul (ASL Alph.) & 50,4 & 62,8 & 43,8 & -- & 12,9 / 92,2\,ms \\
 MobileNetV3-Large (4,2\,M) & Mix 55/45, 2 phases & 55,4 & 67,7 & 46,4 & -- & 10,0 / 25,3\,ms \\
+ResNet-18 (11,2\,M) & Mix 55/45, 2 phases & 58,5 & 70,7 & 39,5 & -- & 4,3 / 78,6\,ms \\
 EfficientNet-B0 (4,0\,M) & Mix 55/45, 2 phases & 59,2 & 73,1 & 50,6 & -- & 15,0 / 70,3\,ms \\
 \midrule
 DINOv2 ViT-S/14 (tête MLP) & Backbone gelé & 26,9 & 33,4 & 31,8 & -- & 12,3 / 145,6\,ms \\
 KeypointMLP 92D (angles+sym.) & Mix 55/45 (sans cascade) & 64,2 & 79,3 & 1,3 & -- & -- / \textbf{0,12\,ms} \\
 DINOv2 ViT-S/14 (21,6\,M) & Mix 55/45, 2 phases & 72,3 & 78,1 & \textbf{58,2} & 64,8 & 9,4 / 151,5\,ms \\
 ConvNeXt-Tiny (27,8\,M) & Mix 55/45, 2 phases & 75,8 & 81,2 & 55,3 & 68,0 & 9,1 / 138,3\,ms \\
-\textbf{Hybride ConvNeXt + KP 92D} & $\alpha=0{,}35$ + repli CNN & \textbf{80,2} & \textbf{82,1} & 55,6 & \textbf{69,5} & 9,2 / 138,5\,ms \\
+\textbf{Hybride ConvNeXt + KP 92D} & $\alpha=0{,}35$ + repli CNN & \textbf{80,2} & \textbf{82,1} & 55,6 & \textbf{69,5} & 9,6 / 138,5\,ms \\
 \bottomrule
 \end{tabular}
 \end{table*}
@@ -535,10 +578,19 @@ dégel en phase~2, DINOv2 bondit à 72,3\,\% sur Roboflow et domine le cas limit
 ConvNeXt-Tiny prend l'avantage sur les vraies photos (75,8\,\% sur Roboflow, 81,2\,\% sur ASL-HG) grâce à
 ses biais inductifs locaux, pour seulement 9,1\,ms par image sur GPU.
 
+\paragraph{Lien avec la partie mono-base.} Le ResNet-18 entraîné sur le mélange est la même architecture
+qu'aux sections précédentes : sur ASL-HG, il atteint 70,7\,\%, contre au mieux 59,5\,\% pour un ResNet-18
+entraîné sur ASL Alphabet seule (label smoothing, tableau~\ref{tab:principal}) et 51,4\,\% avec le même
+fine-tuning en deux phases. La comparaison n'est qu'indicative, car l'évaluation porte ici sur ASL-HG
+complète (23\,553 images contre 12\,000) et ces modèles utilisent le retournement horizontal. Mais l'écart,
+plus de 10 points, est supérieur à tout ce qu'ont apporté les techniques de régularisation : \textbf{diversifier
+les données d'entraînement compte plus que régulariser}, ce qui rejoint les conclusions
+de~\citet{gulrajani2021domaingen}.
+
 \paragraph{Gains de l'hybride et compromis précision--latence.}
 Avec 0,12\,ms sur CPU, le MLP sur points clés 92D surpasse EfficientNet-B0 sur Roboflow (64,2\,\%, 89,6\,\%
 de détection) et ASL-HG (79,3\,\%), mais décroche sur Sign MNIST (4,9\,\% de détection sans la cascade de
-la section~3.4). Sa fusion tardive avec ConvNeXt-Tiny franchit \textbf{80,2\,\%} sur Roboflow (F1 macro
+la section~\ref{sec:pointscles}). Sa fusion tardive avec ConvNeXt-Tiny franchit \textbf{80,2\,\%} sur Roboflow (F1 macro
 79,8\,\%, soit +21 points par rapport au meilleur modèle EfficientNet-B0), \textbf{82,1\,\%} sur ASL-HG (F1
 81,3\,\%) et domine également la robustesse moyenne sur 24 corruptions (\textbf{69,5\,\%}), le repli
 automatique sur ConvNeXt absorbant les décrochages de MediaPipe sous bruit ou obscurité extrêmes. Sur le
@@ -562,23 +614,27 @@ Mesurer un modèle de reconnaissance de l'alphabet ASL sur la même base que son
 largement ses performances : de 99,99\,\% (découpage aléatoire) à 74--80\,\% (découpage par blocs) puis à
 50\,\% sur des photos d'autres personnes, dans d'autres conditions. \textbf{Le score à rapporter est celui
 obtenu sur des bases jamais vues.} Parmi les techniques du cours, l'augmentation photométrique et le label
-smoothing sont les plus utiles ; Mixup, CutMix et le réglage des hyperparamètres n'aident pas sur ce
-problème. Changer de représentation est encore plus efficace : les points clés de la main, obtenus grâce à
+smoothing sont les plus utiles, mais ne s'additionnent pas : ensemble, elles font moins bien que le label
+smoothing seul sur les vraies photos. Le fine-tuning en deux phases aide sur une base et nuit sur l'autre ;
+Mixup, CutMix et le réglage des hyperparamètres n'aident pas sur ce problème. Changer de représentation est encore plus efficace : les points clés de la main, obtenus grâce à
 une cascade de détection, généralisent bien mieux d'une base à l'autre et d'une personne à l'autre, et leur
 combinaison avec le modèle image donne le meilleur compromis.
 
 Enfin, l'extension multi-domaines (55\,\% réel, 45\,\% synthétique) couplée à un backbone moderne
 (ConvNeXt-Tiny ou DINOv2 dégelé) et à des points clés enrichis (92D) porte la généralisation à 80,2\,\% sur
-de vraies photos hors domaine et 82,1\,\% sur les 10 signeurs d'ASL-HG, tout en supprimant l'effondrement
-sur le signeur P3.
+de vraies photos hors domaine et 82,1\,\% sur les 10 signeurs d'ASL-HG, sans effondrement sur le signeur
+P3 (78,5\,\%). À architecture égale, diversifier les données d'entraînement apporte plus que les techniques
+de régularisation.
 
-\paragraph{Limites.} En mono-base, changer de jeu modifie plusieurs facteurs simultanément (personne, fond,
-résolution). En multi-domaines, la validation réelle Roboflow reste petite (132 images), les runs lourds
+\paragraph{Limites.} En mono-base, la base d'entraînement ne montre qu'une personne, et changer de jeu modifie
+plusieurs facteurs simultanément (personne, fond, résolution), sans qu'on puisse les séparer ; Mixup, CutMix
+et les hyperparamètres n'ont été testés qu'avec une graine. La combinaison, la cascade et l'hybride
+dépendent d'un détecteur externe, MediaPipe. En multi-domaines, la validation réelle Roboflow reste petite (132 images), les runs lourds
 (DINOv2, ConvNeXt) n'ont été lancés qu'avec une graine faute de budget GPU, et les points clés 92D ont été
 évalués sans la cascade de détection. Enfin, les lettres dynamiques (J, Z) restent hors périmètre et les
 confusions persistent entre poings fermés (A, E, M, N, S, T).
 
-\paragraph{Perspectives.} Réunir dans un seul pipeline la cascade de détection MediaPipe et les descripteurs
+\paragraph{Perspectives.} Améliorer la détection sur les images très recadrées (Sign MNIST) ; réunir dans un seul pipeline la cascade de détection MediaPipe et les descripteurs
 92D (avec entraînement multi-domaines sur 3 graines) ; évaluer une perte métrique (ArcFace) sur le cluster
 des poings fermés ; exporter un modèle léger en ONNX/INT8 pour CPU ; et valider le système sur une base de
 test maison filmée avec nos propres mains (gauche et droite).

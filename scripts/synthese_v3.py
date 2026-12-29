@@ -34,7 +34,8 @@ CONFIGS = {
     "e4_aug_strong":       ("Augmentation forte (+ couleurs, flou, gris, effacement)", [f"e4_aug_strong_s{s}" for s in range(3)]),
     "e4_strong_mixup":     ("Augmentation forte + Mixup", ["e4_strong_mixup_s0"]),
     "e4_strong_cutmix":    ("Augmentation forte + CutMix", ["e4_strong_cutmix_s0"]),
-    "e4_strong_2phase":    ("Augmentation forte + fine-tuning en deux phases", ["e4_strong_2phase_s0"]),
+    "e4_strong_2phase":    ("Augmentation forte + fine-tuning en deux phases", [f"e4_strong_2phase_s{s}" for s in range(3)]),
+    "e4_strong_ls":        ("Augmentation forte + label smoothing 0,1 (8 époques)", [f"e4_strong_ls_s{s}" for s in range(3)]),
     "e4_label_smooth":     ("Label smoothing 0,1 (8 époques)", [f"e4_label_smooth_s{s}" for s in range(3)]),
     "e3_crop":             ("Image recadrée sur la main (cascade MediaPipe)", [f"e3_crop_s{s}" for s in range(3)]),
     "e4_crop_strong":      ("Image recadrée + augmentation forte", [f"e4_crop_strong_s{s}" for s in range(3)]),
@@ -52,6 +53,8 @@ COMBINAISONS = {
     "_combinaison_aug_strong_kp": "Image (augmentation forte) + points clés",
     "_combinaison_aug_strong_kpaug": "Image (augmentation forte) + points clés augmentés",
     "_combinaison_crop_strong_kp": "Image recadrée (augmentation forte) + points clés",
+    "_combinaison_label_smooth_kp": "Image (label smoothing) + points clés",
+    "_combinaison_strong_ls_kp": "Image (augmentation forte + label smoothing) + points clés",
 }
 
 
@@ -115,7 +118,7 @@ def main(argv=None):
 
     # Robustesse sur ASL-HG (niveau 3), pour les configurations où elle a été mesurée
     rob = []
-    for cfg in ["e3_image", "e4_aug_strong"]:
+    for cfg in ["e3_image", "e4_aug_strong", "e4_label_smooth", "e4_strong_ls"]:
         acc = {}
         for r in CONFIGS[cfg][1]:
             if not (args.runs / r / "results.json").exists():
