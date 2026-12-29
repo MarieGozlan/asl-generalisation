@@ -1,54 +1,40 @@
-# Résultats — premier lancement complet (29/11/2026)
+# Résultats
 
-Expériences lancées sur Google Colab (GPU T4) avec `notebooks/projet_asl_colab.ipynb`, dont toutes les sorties
-sont enregistrées dans le notebook. Bases utilisées : **ASL Alphabet** (entraînement), **ASL Alphabet Test** et
-**Sign Language MNIST** (évaluation). Massey, IEEE et ASL-HG ne sont pas encore ajoutées : pas encore de
-découpage par personne.
+Un dossier par version du projet. Les deux branches V3 ont été développées en parallèle à partir du même code (commit `e4686fd`) :
+**`v3_generalisation/`** (ce dépôt, branche `exp/marie/ASL`) étudie le passage d'ASL Alphabet à d'autres bases ;
+**`fusion_v3/`** (branche `exp/gregoire/ASL`) poursuit le benchmark multi-domaines. V1 et V2 gardent l'historique.
 
-Accuracy sur 24 lettres (hasard : environ 4 %). En mode points clés, une image où MediaPipe ne détecte pas la
-main compte comme une erreur.
+| Dossier | Version | Contenu |
+|---|---|---|
+| [`v3_generalisation/`](v3_generalisation/) | V3 « généralisation », branche `exp/marie/ASL`, décembre 2026 (3 graines, runs en local) | tableaux de synthèse, robustesse sur ASL-HG, combinaisons image + points clés, figure |
+| `fusion_v3/` (sur la branche `exp/gregoire/ASL`) | V3 « fusion » (Grégoire) | DINOv2, ConvNeXt-Tiny, points clés 92D, hybride ConvNeXt + points clés ; pas encore fusionné dans cette branche |
+| [`fusion_v2/`](fusion_v2/) | V2 (Grégoire) | benchmark « fusion » multi-domaines avec données synthétiques, LOSO sur ASL-HG, Grad-CAM, Pareto précision / latence |
+| [`v1/`](v1/) | V1, 29/11/2026 (Colab, un run par configuration) | premiers résultats : protocoles, robustesse, figures ([`v1/README.md`](v1/README.md)) |
 
-- `e1_*` : ASL Alphabet complet (72 000 images), 5 epochs max ;
-- `e3_*`, `e4_*` : 1 000 images par lettre d'ASL Alphabet, au plus 500 par lettre pour l'évaluation ;
-- `e2a_depuis_sign_mnist` : entraînement sur Sign MNIST, test sur ASL Alphabet.
+## Contenu de `v3_generalisation/`
 
-## Même base et autres bases
+Produit par `python scripts/synthese_v3.py` à partir des runs de [`scripts/runs_v3_local.sh`](../scripts/runs_v3_local.sh).
+Accuracy et F1 macro en %, calculés sur **toutes** les images de test (en mode points clés, une image sans main
+détectée compte comme une erreur).
 
-| Expérience | Entrée | Modèle | Augm. | Découpage | Même base (test) | ASL Alphabet Test | Sign MNIST |
-|---|---|---|---|---|---|---|---|
-| e1_mobilenet_v3_large_block | image | mobilenet_v3_large | none | block | 71,9 % | 46,2 % | 16,7 % |
-| e1_mobilenet_v3_large_random | image | mobilenet_v3_large | none | random | 99,99 % | 53,3 % | 13,8 % |
-| e1_resnet18_block | image | resnet18 | none | block | 79,5 % | 48,1 % | 9,8 % |
-| e1_resnet18_random | image | resnet18 | none | random | 99,99 % | 69,3 % | 13,6 % |
-| e2a_depuis_sign_mnist | image | resnet18 | none | block | 100 % | 12,5 % | — |
-| e3_crop | crop | resnet18 | none | block | 86,9 % (main détectée 35,7 %) | 69,6 % (main détectée 96,2 %) | 13,7 % (main détectée 4,2 %) |
-| e3_image | image | resnet18 | none | block | 78,0 % | 58,2 % | 11,6 % |
-| e3_keypoints | keypoints | MLP | none | block | 32,6 % (main détectée 35,7 %) | 85,8 % (main détectée 96,2 %) | 0,8 % (main détectée 4,2 %) |
-| e4_aug_light | image | resnet18 | light | block | 59,9 % | 57,6 % | 5,8 % |
-| e4_aug_strong | image | resnet18 | strong | block | 95,1 % | 57,2 % | 39,5 % |
-| e4_crop_strong | crop | resnet18 | strong | block | 90,2 % (main détectée 35,7 %) | 64,3 % (main détectée 96,2 %) | 48,3 % (main détectée 4,2 %) |
-| e4_dropout_0.5 | image | resnet18 | none | block | 68,9 % | 59,7 % | 14,0 % |
-| e4_epochs_10 | image | resnet18 | none | block | 80,6 % | 56,1 % | 16,6 % |
-| e4_freeze | image | resnet18 | none | block | 37,6 % | 19,4 % | 8,0 % |
-| e4_kp_aug | keypoints | MLP | light | block | 31,9 % (main détectée 35,7 %) | 86,0 % (main détectée 96,2 %) | 0,9 % (main détectée 4,2 %) |
-| e4_label_smooth | image | resnet18 | none | block | 88,7 % | 73,5 % | 13,0 % |
-| e4_lr_3e-3 | image | resnet18 | none | block | 84,2 % | 45,8 % | 12,1 % |
-| e4_lr_3e-4 | image | resnet18 | none | block | 76,8 % | 58,8 % | 19,7 % |
-| e4_mobilenet_strong | image | mobilenet_v3_large | strong | block | 89,6 % | 49,2 % | 36,8 % |
+- `synthese.csv` : une ligne par configuration et par jeu de test, moyenne et écart-type sur les graines
+  (`n_graines` indique combien) ;
+- `par_graine.csv` : le détail run par run ;
+- `robustesse_asl_hg.csv` : accuracy sur 480 images d'ASL-HG dégradées (8 dégradations, niveau 3), sans et
+  avec augmentation forte ;
+- `combinaisons.csv` : modèle image seul, points clés seuls, règle « repli » (points clés si la main est
+  détectée, image sinon) et règle « moyenne » (moyenne des probabilités si la main est détectée, image sinon) ;
+- `synthese.png` : figure récapitulative.
 
-Tableau complet : [`tableau_protocoles.csv`](tableau_protocoles.csv).
+Jeux de test :
+- **Test par blocs** : images d'ASL Alphabet jamais vues à l'entraînement (blocs de fin de séquence), même
+  personne et même décor ;
+- **ASL Alphabet Test**, **ASL-HG**, **Sign MNIST** : bases entières jamais vues (Sign MNIST : cas limite,
+  28 × 28 en niveaux de gris).
 
-## Robustesse aux dégradations
+Les poids des modèles (`model.pt`) et les prédictions image par image ne sont pas versionnés.
 
-Accuracy moyenne sur les niveaux testés, pour chaque dégradation : [`tableau_robustesse.csv`](tableau_robustesse.csv).
-Courbes par expérience : `figures/robustesse_*.png` ; comparaison : [`figures/robustesse_comparaison.png`](figures/robustesse_comparaison.png).
-
-## Figures
-
-- [`figures/degradations.png`](figures/degradations.png) : les 8 dégradations aux niveaux 1, 3 et 5 ;
-- [`figures/protocoles.png`](figures/protocoles.png) : toutes les expériences, même base et autres bases ;
-- `figures/matrice_inter_bases_*.png` : entraîné sur × testé sur ;
-- `figures/e1_resnet18_block__*` : courbes d'apprentissage, matrices de confusion, rappel par lettre et images
-  mal classées pour ResNet-18 (découpage par blocs).
-
-Les poids des modèles et les prédictions image par image restent dans le Google Drive (`projet_asl/runs`).
+**Pourquoi les chiffres de V1 et V3 diffèrent pour une même configuration** : V1 n'avait qu'un run par
+configuration, et le code a été corrigé depuis (doublons d'ASL Alphabet Test retirés, schéma
+d'apprentissage, F1 calculé sur toutes les images). Exemple : le label smoothing donnait 73,5 % sur ASL
+Alphabet Test en V1 (un run), 66,2 % en V3 (3 graines).

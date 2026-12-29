@@ -1,5 +1,8 @@
 # Protocole expérimental
 
+> Ce document décrit le plan expérimental complet. Ce qui a effectivement été lancé en V3 (bases, configurations,
+> résultats) est résumé dans le [README](../README.md) et dans [`resultats/v3_generalisation/`](../resultats/v3_generalisation/).
+
 Question étudiée : **un modèle qui reconnaît les 24 lettres statiques de l'alphabet ASL sur une base garde-t-il
 ses performances sur d'autres personnes, d'autres fonds, d'autres conditions de prise de vue ? Et quelles
 approches améliorent cette robustesse ?**

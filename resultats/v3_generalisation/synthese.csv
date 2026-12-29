@@ -1,0 +1,49 @@
+configuration,description,jeu,n_graines,accuracy_moyenne,accuracy_ecart_type,f1_moyenne,f1_ecart_type
+e3_image,"Image entière, sans augmentation (référence, 5 époques)",Test par blocs (ASL Alphabet),3,74.3,2.4,74.6,4.2
+e3_image,"Image entière, sans augmentation (référence, 5 époques)",ASL Alphabet Test,3,49.9,2.7,47.8,1.9
+e3_image,"Image entière, sans augmentation (référence, 5 époques)",ASL-HG,3,49.5,1.1,45.3,1.2
+e3_image,"Image entière, sans augmentation (référence, 5 époques)",Sign MNIST (cas limite),3,14.3,0.7,9.0,0.8
+e3_image_8ep,Référence à 8 époques (contrôle du label smoothing),Test par blocs (ASL Alphabet),1,83.8,nan,82.5,nan
+e3_image_8ep,Référence à 8 époques (contrôle du label smoothing),ASL Alphabet Test,1,49.3,nan,47.5,nan
+e3_image_8ep,Référence à 8 époques (contrôle du label smoothing),ASL-HG,1,45.0,nan,41.5,nan
+e3_image_8ep,Référence à 8 époques (contrôle du label smoothing),Sign MNIST (cas limite),1,16.7,nan,10.7,nan
+e4_aug_light,"Augmentation légère (recadrage, rotation)",Test par blocs (ASL Alphabet),1,59.6,nan,55.1,nan
+e4_aug_light,"Augmentation légère (recadrage, rotation)",ASL Alphabet Test,1,49.0,nan,49.2,nan
+e4_aug_light,"Augmentation légère (recadrage, rotation)",ASL-HG,1,54.0,nan,48.6,nan
+e4_aug_light,"Augmentation légère (recadrage, rotation)",Sign MNIST (cas limite),1,11.9,nan,7.0,nan
+e4_aug_strong,"Augmentation forte (+ couleurs, flou, gris, effacement)",Test par blocs (ASL Alphabet),3,96.3,0.8,96.3,0.8
+e4_aug_strong,"Augmentation forte (+ couleurs, flou, gris, effacement)",ASL Alphabet Test,3,50.7,2.5,47.2,3.0
+e4_aug_strong,"Augmentation forte (+ couleurs, flou, gris, effacement)",ASL-HG,3,56.8,2.1,53.4,1.8
+e4_aug_strong,"Augmentation forte (+ couleurs, flou, gris, effacement)",Sign MNIST (cas limite),3,41.5,2.8,36.4,2.3
+e4_strong_mixup,Augmentation forte + Mixup,Test par blocs (ASL Alphabet),1,96.9,nan,96.9,nan
+e4_strong_mixup,Augmentation forte + Mixup,ASL Alphabet Test,1,48.5,nan,47.8,nan
+e4_strong_mixup,Augmentation forte + Mixup,ASL-HG,1,49.1,nan,49.4,nan
+e4_strong_mixup,Augmentation forte + Mixup,Sign MNIST (cas limite),1,33.4,nan,30.0,nan
+e4_strong_cutmix,Augmentation forte + CutMix,Test par blocs (ASL Alphabet),1,84.7,nan,83.7,nan
+e4_strong_cutmix,Augmentation forte + CutMix,ASL Alphabet Test,1,45.7,nan,46.0,nan
+e4_strong_cutmix,Augmentation forte + CutMix,ASL-HG,1,39.8,nan,38.3,nan
+e4_strong_cutmix,Augmentation forte + CutMix,Sign MNIST (cas limite),1,29.6,nan,26.4,nan
+e4_strong_2phase,Augmentation forte + fine-tuning en deux phases,Test par blocs (ASL Alphabet),1,92.7,nan,92.4,nan
+e4_strong_2phase,Augmentation forte + fine-tuning en deux phases,ASL Alphabet Test,1,61.0,nan,57.7,nan
+e4_strong_2phase,Augmentation forte + fine-tuning en deux phases,ASL-HG,1,53.0,nan,51.1,nan
+e4_strong_2phase,Augmentation forte + fine-tuning en deux phases,Sign MNIST (cas limite),1,42.2,nan,40.5,nan
+e4_label_smooth,"Label smoothing 0,1 (8 époques)",Test par blocs (ASL Alphabet),3,87.9,1.7,87.6,1.5
+e4_label_smooth,"Label smoothing 0,1 (8 époques)",ASL Alphabet Test,3,66.2,3.6,63.6,4.1
+e4_label_smooth,"Label smoothing 0,1 (8 époques)",ASL-HG,3,59.5,0.5,54.0,0.5
+e4_label_smooth,"Label smoothing 0,1 (8 époques)",Sign MNIST (cas limite),3,16.6,5.7,13.9,3.4
+e3_crop,Image recadrée sur la main (cascade MediaPipe),Test par blocs (ASL Alphabet),3,74.6,4.4,73.0,4.5
+e3_crop,Image recadrée sur la main (cascade MediaPipe),ASL Alphabet Test,3,58.3,5.7,58.5,3.9
+e3_crop,Image recadrée sur la main (cascade MediaPipe),ASL-HG,3,50.9,1.5,46.3,1.5
+e3_crop,Image recadrée sur la main (cascade MediaPipe),Sign MNIST (cas limite),3,11.2,6.1,10.4,5.5
+e4_crop_strong,Image recadrée + augmentation forte,Test par blocs (ASL Alphabet),3,94.5,0.4,94.6,0.4
+e4_crop_strong,Image recadrée + augmentation forte,ASL Alphabet Test,3,64.8,1.9,63.6,1.3
+e4_crop_strong,Image recadrée + augmentation forte,ASL-HG,3,57.7,3.6,52.1,4.5
+e4_crop_strong,Image recadrée + augmentation forte,Sign MNIST (cas limite),3,35.4,2.1,35.4,1.8
+kp_cascade,Points clés (cascade MediaPipe) + MLP,Test par blocs (ASL Alphabet),3,69.7,0.2,76.7,0.1
+kp_cascade,Points clés (cascade MediaPipe) + MLP,ASL Alphabet Test,3,88.6,1.4,88.0,1.4
+kp_cascade,Points clés (cascade MediaPipe) + MLP,ASL-HG,3,69.3,1.4,64.2,2.0
+kp_cascade,Points clés (cascade MediaPipe) + MLP,Sign MNIST (cas limite),3,16.2,0.1,18.7,0.3
+kp_cascade_aug,"Points clés (cascade) + MLP, augmentés",Test par blocs (ASL Alphabet),3,69.6,0.5,76.7,0.5
+kp_cascade_aug,"Points clés (cascade) + MLP, augmentés",ASL Alphabet Test,3,88.6,0.7,87.9,0.8
+kp_cascade_aug,"Points clés (cascade) + MLP, augmentés",ASL-HG,3,71.1,1.7,66.2,1.8
+kp_cascade_aug,"Points clés (cascade) + MLP, augmentés",Sign MNIST (cas limite),3,15.0,0.2,17.2,0.4

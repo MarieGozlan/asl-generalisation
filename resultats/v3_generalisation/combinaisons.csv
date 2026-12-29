@@ -1,0 +1,17 @@
+combinaison,jeu,main_trouvee,accuracy_image,accuracy_points,accuracy_repli,accuracy_moyenne
+Image (référence) + points clés,Test par blocs (ASL Alphabet),0.7847,71.8,70.3,83.9,88.6
+Image (référence) + points clés,ASL Alphabet Test,1.0,47.1,90.0,90.0,84.4
+Image (référence) + points clés,ASL-HG,0.9995,49.7,70.0,70.0,65.2
+Image (référence) + points clés,Sign MNIST (cas limite),0.6194,13.8,16.5,20.6,23.6
+Image (augmentation forte) + points clés,Test par blocs (ASL Alphabet),0.7847,96.9,70.3,90.5,98.0
+Image (augmentation forte) + points clés,ASL Alphabet Test,1.0,53.5,90.0,90.0,86.9
+Image (augmentation forte) + points clés,ASL-HG,0.9995,59.9,70.0,70.0,69.9
+Image (augmentation forte) + points clés,Sign MNIST (cas limite),0.6194,45.1,16.5,32.9,43.9
+Image (augmentation forte) + points clés augmentés,Test par blocs (ASL Alphabet),0.7847,96.9,70.2,90.3,97.8
+Image (augmentation forte) + points clés augmentés,ASL Alphabet Test,1.0,53.5,89.9,89.9,86.7
+Image (augmentation forte) + points clés augmentés,ASL-HG,0.9995,59.9,71.5,71.5,70.8
+Image (augmentation forte) + points clés augmentés,Sign MNIST (cas limite),0.6194,45.1,15.2,31.5,44.4
+Image recadrée (augmentation forte) + points clés,Test par blocs (ASL Alphabet),0.7847,95.6,70.3,90.6,95.5
+Image recadrée (augmentation forte) + points clés,ASL Alphabet Test,1.0,69.0,90.0,90.0,88.8
+Image recadrée (augmentation forte) + points clés,ASL-HG,0.9995,61.4,70.0,70.0,69.6
+Image recadrée (augmentation forte) + points clés,Sign MNIST (cas limite),0.6194,37.9,16.5,34.2,38.0
