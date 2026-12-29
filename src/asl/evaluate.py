@@ -39,6 +39,8 @@ def main(argv=None):
     a.add_argument("--max-per-class", type=int, default=None)
     a.add_argument("--corruptions", nargs="*", default=["none"])
     a.add_argument("--severities", nargs="*", type=int, default=[1, 3, 5])
+    a.add_argument("--corruption-max-images", type=int, default=None,
+                   help="nombre d'images dégradées par base (défaut : celui du run)")
     a.add_argument("--std-root", type=Path, default=STD_ROOT)
     args = a.parse_args(argv)
 
@@ -49,6 +51,8 @@ def main(argv=None):
         set_detector(getattr(cfg, "detector", "simple"))
     cfg.std_root = args.std_root
     cfg.corruptions, cfg.severities = args.corruptions, args.severities
+    if args.corruption_max_images:
+        cfg.corruption_max_images = args.corruption_max_images
     log = Logger(args.run / "log.txt")
     inputs = Inputs(cfg, args.bases)
     results_path = args.run / "results.json"
