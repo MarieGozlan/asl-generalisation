@@ -101,7 +101,9 @@ photos. Le code sait aussi préparer Massey, IEEE Static Hand Gesture et un corp
   leurs coordonnées normalisées (`--input keypoints`). Détection par **cascade** (`--detector cascade`,
   [`src/asl/keypoints.py`](src/asl/keypoints.py)) : si la main n'est pas trouvée, on réessaie sur l'image
   éclaircie (gamma), avec un seuil de confiance plus bas, puis avec une marge autour de l'image. L'ordre des
-  étapes a été choisi sur des données de sélection, jamais sur les bases de test.
+  étapes a été choisi sur des données de sélection, jamais sur les bases de test. Deux jeux de
+  caractéristiques (`--kp-features`) : `base` (63 coordonnées, partie mono-base du rapport, par défaut) ou
+  `enrichi` (92 : symétrie main gauche → droite et 29 descripteurs géométriques, partie multi-domaines).
 - **Généralisation** (techniques du cours) : augmentation de données légère / forte (`--augment`),
   label smoothing, Mixup / CutMix (`--mix`), fine-tuning en deux phases (`--two-phase-finetune`),
   ensembles de modèles ([`src/asl/ensemble.py`](src/asl/ensemble.py)).
@@ -198,11 +200,12 @@ tests/                             fausses bases et test de bout en bout (bash t
     augmentation, Mixup / CutMix, ensembles, 3 graines, tests sur de vraies photos uniquement :
     [`resultats/v3_generalisation/`](resultats/v3_generalisation/) ;
   - **V3 « fusion »** (Grégoire, branche `exp/gregoire/ASL`) : DINOv2, ConvNeXt-Tiny, points clés 92D
-    (angles et distances), hybride ConvNeXt + points clés, démo webcam lissée (`resultats/fusion_v3/` sur sa
-    branche).
+    (angles et distances), hybride ConvNeXt + points clés, démo webcam lissée
+    ([`scripts/demo_webcam.py`](scripts/demo_webcam.py)) : [`resultats/fusion_v3/`](resultats/fusion_v3/).
 
-  Les deux branches modifient toutes deux `src/asl/keypoints.py` (cascade de détection d'un côté, points
-  clés 92D de l'autre) : leur fusion demandera de réunir ces deux changements à la main.
+  Les deux branches sont réunies : la cascade de détection et les points clés 92D coexistent dans
+  [`src/asl/keypoints.py`](src/asl/keypoints.py) (`--detector` et `--kp-features`). Les modèles déjà entraînés
+  se rechargent avec leurs propres réglages (63 ou 92 entrées, lus dans le checkpoint).
 
 ## Limites
 

@@ -199,9 +199,9 @@ class KeypointMLP(nn.Module):
         return self.net(x)
 
 
-def build_model(input_mode: str, arch: str, num_classes: int, pretrained=True, dropout=0.2, freeze=False):
+def build_model(input_mode: str, arch: str, num_classes: int, pretrained=True, dropout=0.2, freeze=False, in_features: int = 63):
     if input_mode == "keypoints":
-        return KeypointMLP(num_classes, dropout=max(dropout, 0.1))
+        return KeypointMLP(num_classes, in_features=in_features, dropout=max(dropout, 0.1))
     return build_cnn(arch, num_classes, pretrained, dropout, freeze)
 
 

@@ -185,9 +185,9 @@ class Inputs:
         feats, boxes = {}, {}
         for s in samples:
             img = corruption(Image.open(s.path).convert("RGB"), np.random.default_rng(stable_seed(s.key, tag)))
-            lm, box, _ = self.detector(img)
+            lm, box, hand = self.detector(img)
             if lm is not None:
-                feats[s.key] = normalize_landmarks(lm)
+                feats[s.key] = normalize_landmarks(lm, hand=hand)
                 boxes[s.key] = box
         return feats, boxes
 
@@ -244,8 +244,9 @@ def run_once(args, out: Path) -> dict:
     log = Logger(out / "log.txt")
     set_seed(args.seed)
     if args.input != "image":
-        from .keypoints import set_detector
+        from .keypoints import set_detector, set_features
         set_detector(args.detector)
+        set_features(args.kp_features)
     device = get_device()
     cfg = {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()}
     (out / "config.json").write_text(json.dumps(cfg, indent=2, ensure_ascii=False))
@@ -288,8 +289,10 @@ def run_once(args, out: Path) -> dict:
         else:
             log("Validation 50/50 indisponible (besoin de val synthétique + réel) -> repli sur val_f1.")
 
+    from .keypoints import KP_FEATURES
     model = build_model(args.input, args.arch, NUM_CLASSES, pretrained=not args.no_pretrained,
-                        dropout=args.dropout, freeze=args.freeze).to(device)
+                        dropout=args.dropout, freeze=args.freeze,
+                        in_features=KP_FEATURES[args.kp_features]).to(device)
     log(f"Modèle : {args.input} / {args.arch if args.input != 'keypoints' else 'MLP'}, "
         f"{count_params(model) / 1e6:.2f} M paramètres ({count_params(model, True) / 1e6:.2f} M entraînés)")
 
@@ -346,8 +349,13 @@ def run_once(args, out: Path) -> dict:
             evals += run_corruptions(model, inputs, corr_samples, b0, out, device, args, log)
 
     best_val_acc = max((h["val_acc"] for h in history), default=0.0)
+    try:
+        import subprocess as _sp
+        _git_hash = _sp.check_output(['git', 'rev-parse', '--short', 'HEAD'], cwd=Path(__file__).resolve().parents[2], text=True).strip()
+    except Exception:
+        _git_hash = None
     results = dict(
-        name=args.name, config=cfg, best_epoch=best_epoch,
+        name=args.name, git_commit=_git_hash, config=cfg, best_epoch=best_epoch,
         best_val_acc=best_val_acc, best_val_score=best_val,
         selection_metric=args.selection_metric,
         train_seconds=train_time, n_train=len(train_s), n_val=len(val_s),
@@ -403,6 +411,9 @@ def parse_args(argv=None):
     a.add_argument("--input", default="image", choices=["image", "crop", "keypoints"])
     a.add_argument("--detector", default="cascade", choices=["cascade", "simple"],
                    help="détection de la main (crop/keypoints) : cascade d'essais (défaut) ou un seul essai (V2)")
+    a.add_argument("--kp-features", default="base", choices=["base", "enrichi"],
+                   help="points clés : base = 63 coordonnées (partie mono-base) ; enrichi = 92 "
+                        "(symétrie gauche -> droite + 29 descripteurs géométriques, partie multi-domaines)")
     a.add_argument("--arch", default="resnet18", choices=list(ARCHS))
     a.add_argument("--freeze", action="store_true", help="n'entraîner que la dernière couche")
     a.add_argument("--two-phase-finetune", action="store_true", help="Phase 1 gelée puis Phase 2 dégelée")

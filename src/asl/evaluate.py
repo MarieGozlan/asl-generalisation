@@ -24,9 +24,21 @@ from .run import Inputs, Logger, evaluate_set, run_corruptions
 
 def load_run(run_dir: Path, device):
     ckpt = torch.load(run_dir / "model.pt", map_location=device)
-    cfg = argparse.Namespace(**ckpt["config"])
+    cfg_dict = dict(ckpt["config"])
+    # Clés absentes des runs antérieurs à certaines options : valeurs de l'époque.
+    for _k, _v in {"pad_to_square": False, "hflip": False, "precision": "auto",
+                   "corruption_max_images": 1200, "workers": 2, "batch_size": 64,
+                   "img_size": 224, "dropout": 0.2}.items():
+        cfg_dict.setdefault(_k, _v)
+    cfg = argparse.Namespace(**cfg_dict)
+    # MLP sur points clés : 63 (base) ou 92 (enrichi) entrées, lu dans le checkpoint si la config ne le dit pas.
+    in_feat = 63
+    if cfg.input == "keypoints" and "net.0.weight" in ckpt["state_dict"]:
+        in_feat = int(ckpt["state_dict"]["net.0.weight"].shape[1])
+    if not hasattr(cfg, "kp_features"):
+        cfg.kp_features = "enrichi" if in_feat == 92 else "base"
     model = build_model(cfg.input, cfg.arch, NUM_CLASSES, pretrained=False, dropout=cfg.dropout,
-                        freeze=False).to(device)
+                        freeze=False, in_features=in_feat).to(device)
     model.load_state_dict(ckpt["state_dict"])
     model.eval()
     return model, cfg
@@ -47,8 +59,9 @@ def main(argv=None):
     device = get_device()
     model, cfg = load_run(args.run, device)
     if cfg.input != "image":  # les runs antérieurs à l'option --detector utilisaient le détecteur simple
-        from .keypoints import set_detector
+        from .keypoints import set_detector, set_features
         set_detector(getattr(cfg, "detector", "simple"))
+        set_features(cfg.kp_features)
     cfg.std_root = args.std_root
     cfg.corruptions, cfg.severities = args.corruptions, args.severities
     if args.corruption_max_images:

@@ -2,12 +2,12 @@
 
 Un dossier par version du projet. Les deux branches V3 ont été développées en parallèle à partir du même code (commit `e4686fd`) :
 **`v3_generalisation/`** (ce dépôt, branche `exp/marie/ASL`) étudie le passage d'ASL Alphabet à d'autres bases ;
-**`fusion_v3/`** (branche `exp/gregoire/ASL`) poursuit le benchmark multi-domaines. V1 et V2 gardent l'historique.
+**`fusion_v3/`** (Grégoire) poursuit le benchmark multi-domaines. V1 et V2 gardent l'historique.
 
 | Dossier | Version | Contenu |
 |---|---|---|
 | [`v3_generalisation/`](v3_generalisation/) | V3 « généralisation », branche `exp/marie/ASL`, décembre 2026 (3 graines, runs en local) | tableaux de synthèse, robustesse sur ASL-HG, combinaisons image + points clés, figure |
-| `fusion_v3/` (sur la branche `exp/gregoire/ASL`) | V3 « fusion » (Grégoire) | DINOv2, ConvNeXt-Tiny, points clés 92D, hybride ConvNeXt + points clés ; pas encore fusionné dans cette branche |
+| [`fusion_v3/`](fusion_v3/) | V3 « fusion » (Grégoire, Colab GPU T4, 1 graine) | DINOv2, ConvNeXt-Tiny, points clés 92D, hybride ConvNeXt + points clés, robustesse, diagnostic du signeur P3 ; tableau 6 et figure 3 du rapport |
 | [`fusion_v2/`](fusion_v2/) | V2 (Grégoire) | benchmark « fusion » multi-domaines avec données synthétiques, LOSO sur ASL-HG, Grad-CAM, Pareto précision / latence |
 | [`v1/`](v1/) | V1, 29/11/2026 (Colab, un run par configuration) | premiers résultats : protocoles, robustesse, figures ([`v1/README.md`](v1/README.md)) |
 
