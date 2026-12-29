@@ -53,7 +53,11 @@ modèles. L'augmentation photométrique (+7 points sur ASL-HG, +27 sur Sign MNIS
 aux dégradations) et le label smoothing (+16 points sur ASL Alphabet Test, +10 sur ASL-HG) sont les
 techniques les plus efficaces pour le modèle image ; les points clés généralisent le mieux (88,6\,\% sur
 ASL Alphabet Test, 69,3\,\% sur ASL-HG, 96\,\% sur une personne inconnue d'ASL-HG) ; leur combinaison avec
-le modèle image donne le meilleur compromis. Les résultats principaux sont moyennés sur trois graines.
+le modèle image donne le meilleur compromis. Les résultats principaux sont moyennés sur trois graines. Enfin, nous levons la limite d'une base unique par un entraînement multi-domaines (55\,\% réel, 45\,\%
+synthétique) combinant architectures modernes (ConvNeXt-Tiny, DINOv2) et points clés géométriques enrichis
+à 92 dimensions : la fusion tardive calibrée sur validation externe ($\alpha = 0{,}35$) atteint 80,2\,\% sur
+de vraies photos hors domaine (Roboflow) et 82,1\,\% sur les 10 signeurs d'ASL-HG, tout en résolvant la
+chute sur le signeur atypique P3.
 \end{abstract}
 
 % =========================================================================================================
@@ -71,13 +75,16 @@ test. \textbf{Le score mesuré ainsi ne dit pas si le modèle reconnaît une mai
 
 Notre question est donc : \emph{un modèle entraîné sur une base garde-t-il ses performances sur d'autres
 personnes et d'autres conditions de prise de vue, et quelles approches améliorent cette généralisation ?}
-Nous y répondons en trois temps : nous mesurons la chute de performance entre la même base et des bases
+Nous y répondons en quatre temps : nous mesurons la chute de performance entre la même base et des bases
 nouvelles (section~\ref{sec:chute}) ; nous évaluons des techniques de régularisation du cours et un
 changement de représentation par points clés (section~\ref{sec:techniques}) ; nous combinons image et
-points clés (section~\ref{sec:combinaison}). Nos contributions sont un protocole d'évaluation sur quatre
-bases qui sépare clairement \og même base \fg, \og nouvelle personne \fg{} et \og autre base \fg, une
-cascade de détection qui fait passer la détection de la main de 80 à 96\,\% sur la base d'entraînement, et
-une comparaison chiffrée, sur trois graines, des techniques de régularisation sous changement de domaine.
+points clés (section~\ref{sec:combinaison}) ; enfin, nous étendons le protocole à un entraînement
+multi-domaines (réel + synthétique) avec des architectures modernes et des points clés géométriques
+enrichis (section~\ref{sec:multidomaine}). Nos contributions sont un protocole croisé séparant clairement
+\og même base \fg, \og nouvelle personne \fg{} et \og autre base \fg, une cascade de détection qui fait
+passer la détection de la main de 80 à 96\,\% sur la base d'entraînement, une étude multi-graines des
+techniques de régularisation, et un modèle hybride multi-domaines (ConvNeXt-Tiny + points clés 92D)
+atteignant plus de 80\,\% sur de vraies photos hors domaine.
 
 % =========================================================================================================
 \section{État de l'art}
@@ -103,7 +110,10 @@ Les réseaux résiduels~\cite{he2016resnet} pré-entraînés sur ImageNet sont l
 classification d'images par fine-tuning. Une alternative consiste à extraire d'abord le squelette de la
 main : MediaPipe Hands~\cite{zhang2020mediapipehands} détecte la main et estime 21 points en temps réel.
 Cette représentation ignore le fond et la couleur de peau, mais dépend entièrement de la réussite de la
-détection.
+détection. Pour dépasser les CNN classiques, des architectures plus récentes comme EfficientNet~\cite{tan2019efficientnet},
+ConvNeXt~\cite{liu2022convnext} ou les Vision Transformers auto-supervisés tels que DINOv2~\cite{oquab2024dinov2}
+offrent des représentations plus transférables, au prix d'un compromis précision--latence qu'il convient
+d'évaluer.
 
 \paragraph{Généralisation de domaine et robustesse.}
 \citet{gulrajani2021domaingen} montrent qu'en généralisation de domaine, un apprentissage standard bien
@@ -162,7 +172,7 @@ où la main n'est pas détectée compte comme une erreur pour le modèle à poin
 principales sont répétées avec 3 graines (initialisation, ordre des exemples) ; nous donnons moyenne et
 écart-type. Avec 24 lettres, le hasard donne environ 4\,\%.
 
-\subsection{Modèle image}
+\subsection{Classification par image}
 
 Un ResNet-18~\cite{he2016resnet} pré-entraîné sur ImageNet est ajusté entièrement (fine-tuning complet) ;
 sa dernière couche est remplacée par une couche à 24 sorties précédée d'un dropout de 0,2. Les images sont
@@ -426,7 +436,12 @@ P3 à 100\,\%). Le modèle image avec augmentation forte, évalué lors de l'ét
 retournement horizontal autorisé), obtient 80,5\ppm{}17,4\,\% (de 35,5\,\% à 96,8\,\%). Quand la personne
 change mais pas les conditions de prise de vue, les points clés sont à la fois plus précis et beaucoup
 plus réguliers d'une personne à l'autre. Une seule graine par personne : l'écart-type mesure ici la
-variation entre personnes. \afaire{variantes de Grégoire (points clés 92D, hybride).}
+variation entre personnes. L'analyse du cas atypique P3 (35,5\,\% en LOSO ResNet-18) réfute l'hypothèse d'un signeur gaucher :
+MediaPipe détecte 99,2\,\% de mains droites sur P3, comme sur les 9 autres signeurs. Les matrices de
+confusion montrent un effondrement vers la lettre B (80 à 98\,\% des lettres R, X, P, O, G, H, U), lié au
+cadrage et à l'éclairage propres à P3. En entraînement multi-domaines (section~\ref{sec:multidomaine}),
+ConvNeXt-Tiny remonte P3 à 78,5\,\% (+43 points) sans avoir vu ASL-HG, ramenant la dispersion sur P1--P10 à
+81,2\ppm{}5,0\,\%.
 
 \subsection{Combinaison image + points clés}
 \label{sec:combinaison}
@@ -459,9 +474,87 @@ test par blocs : c'est le meilleur compromis sur l'ensemble des bases. Ici, chaq
 ses 3 graines (moyenne des probabilités), ce qui explique des scores légèrement supérieurs à ceux du
 tableau~\ref{tab:principal}.
 
-\afaire{partie « fusion » de Grégoire : benchmark multi-domaines, DINOv2, ConvNeXt-Tiny, hybride ConvNeXt +
-points clés 92D, résultats sur la base Roboflow (et références associées).}
+\subsection{Passage à l'échelle multi-domaines, architectures modernes et hybride 92D}
+\label{sec:multidomaine}
 
+Pour lever les limites d'un entraînement mono-base, nous construisons un pipeline multi-domaines réunissant
+ASL Alphabet (réel) et Synthetic ASL Alphabet~\cite{kaggle_synthetic_asl} (21\,600 rendus 3D variés,
+pré-redimensionnés en 256$\times$256), échantillonnés à hauteur de 55\,\% réel et 45\,\% synthétique
+(24\,000 images par époque, 1\,000 par lettre). L'hygiène des données associe un audit MD5 (zéro fuite
+inter-bases) à une déduplication perceptuelle par empreinte \emph{dHash} 64 bits (distance de Hamming
+$\le 4$, 878 quasi-doublons écartés). Les modèles sont sélectionnés sur un critère équilibré
+$\text{Score}_{50/50} = \tfrac{1}{2}(\text{F1}_{\text{synth}} + \text{F1}_{\text{réel}})$ calculé sur
+2\,400 images synthétiques et 132 vraies photos issues de Roboflow~\cite{roboflow_asl_letters} (boîte
+englobante $+15\,\%$), puis évalués en une passe sur trois domaines jamais vus : Roboflow Test (520 vraies
+photos), ASL-HG complet (23\,553 images uniques ; 11\,786 alignées avec le cache MediaPipe pour les modèles
+squelettiques) et Sign MNIST (7\,172 images). Les entraînements sont menés sur GPU T4 en précision mixte
+\texttt{fp16} (1 graine) avec augmentation forte, \emph{label smoothing} ($\varepsilon=0{,}05$) et
+fine-tuning en deux phases (2 époques tête seule, 6 époques dégel complet).
+
+\paragraph{Points clés enrichis (92D) et fusion tardive calibrée.}
+Aux 63 coordonnées normalisées de la section~3.4, nous ajoutons 29 descripteurs géométriques invariants à
+l'échelle et à la rotation 3D : 15 angles de flexion inter-phalanges, 4 angles d'écartement entre doigts et
+10 distances entre extrémités, complétés par une normalisation de symétrie main gauche $\to$ droite. Le
+classifieur hybride combine ensuite \texttt{ConvNeXt-Tiny} et ce MLP 92D selon
+$p(x) = (1-\alpha)\,p^{\mathrm{cnn}}(x) + \alpha\,p^{\mathrm{kp}}(x)$ si MediaPipe détecte la main, et
+bascule sur $p^{\mathrm{cnn}}(x)$ sinon ; le poids optimal $\alpha = 0{,}35$ est calibré sur la validation
+externe ($\text{Score}_{50/50}$).
+
+\begin{table*}[t]
+\centering
+\caption{Benchmark multi-domaines (mix 55\,\% réel / 45\,\% synthétique, augmentation forte, 1 graine).
+Accuracy (\%) sur trois domaines jamais vus, robustesse moyenne sur 24 tests de corruptions sur Roboflow
+(8 dégradations $\times$ niveaux 1, 3, 5) et latence médiane (\emph{batch size} 1).}
+\label{tab:multidomaine}
+\small
+\begin{tabular}{llccccc}
+\toprule
+Modèle & Stratégie & Roboflow (520) & ASL-HG & Sign MNIST & Rob. 24 & Latence GPU / CPU \\
+\midrule
+Custom CNN (1,2\,M) & \emph{From scratch}, 55/45 & 26,0 & 43,3 & 15,3 & -- & \textbf{3,5} / 83,1\,ms \\
+EfficientNet-B0 (4,0\,M) & Réel seul (ASL Alph.) & 50,4 & 62,8 & 43,8 & -- & 12,9 / 92,2\,ms \\
+MobileNetV3-Large (4,2\,M) & Mix 55/45, 2 phases & 55,4 & 67,7 & 46,4 & -- & 10,0 / 25,3\,ms \\
+EfficientNet-B0 (4,0\,M) & Mix 55/45, 2 phases & 59,2 & 73,1 & 50,6 & -- & 15,0 / 70,3\,ms \\
+\midrule
+DINOv2 ViT-S/14 (tête MLP) & Backbone gelé & 26,9 & 33,4 & 31,8 & -- & 12,3 / 145,6\,ms \\
+KeypointMLP 92D (angles+sym.) & Mix 55/45 (sans cascade) & 64,2 & 79,3 & 1,3 & -- & -- / \textbf{0,12\,ms} \\
+DINOv2 ViT-S/14 (21,6\,M) & Mix 55/45, 2 phases & 72,3 & 78,1 & \textbf{58,2} & 64,8 & 9,4 / 151,5\,ms \\
+ConvNeXt-Tiny (27,8\,M) & Mix 55/45, 2 phases & 75,8 & 81,2 & 55,3 & 68,0 & 9,1 / 138,3\,ms \\
+\textbf{Hybride ConvNeXt + KP 92D} & $\alpha=0{,}35$ + repli CNN & \textbf{80,2} & \textbf{82,1} & 55,6 & \textbf{69,5} & 9,2 / 138,5\,ms \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\paragraph{Apport du mix 55/45 et des backbones modernes.}
+Le tableau~\ref{tab:multidomaine} confirme trois enseignements. Premièrement, ajouter les données
+synthétiques fait gagner +8,8 points à EfficientNet-B0 sur Roboflow (50,4 $\to$ 59,2\,\%) et +10,3 points
+sur ASL-HG (62,8 $\to$ 73,1\,\%), tandis qu'un CNN entraîné \emph{from scratch} reste bloqué à 26,0\,\%.
+Deuxièmement, le \emph{probing} linéaire/MLP sur DINOv2 gelé échoue (26,9\,\% sur Roboflow) : ses
+représentations auto-supervisées ne suffisent pas sans adaptation fine à la géométrie des doigts. Dès le
+dégel en phase~2, DINOv2 bondit à 72,3\,\% sur Roboflow et domine le cas limite Sign MNIST (58,2\,\%).
+ConvNeXt-Tiny prend l'avantage sur les vraies photos (75,8\,\% sur Roboflow, 81,2\,\% sur ASL-HG) grâce à
+ses biais inductifs locaux, pour seulement 9,1\,ms par image sur GPU.
+
+\paragraph{Gains de l'hybride et compromis précision--latence.}
+Avec 0,12\,ms sur CPU, le MLP sur points clés 92D surpasse EfficientNet-B0 sur Roboflow (64,2\,\%, 89,6\,\%
+de détection) et ASL-HG (79,3\,\%), mais décroche sur Sign MNIST (4,9\,\% de détection sans la cascade de
+la section~3.4). Sa fusion tardive avec ConvNeXt-Tiny franchit \textbf{80,2\,\%} sur Roboflow (F1 macro
+79,8\,\%, soit +21 points par rapport au meilleur modèle EfficientNet-B0), \textbf{82,1\,\%} sur ASL-HG (F1
+81,3\,\%) et domine également la robustesse moyenne sur 24 corruptions (\textbf{69,5\,\%}), le repli
+automatique sur ConvNeXt absorbant les décrochages de MediaPipe sous bruit ou obscurité extrêmes. Sur le
+front de Pareto (figure~\ref{fig:pareto}), l'hybride et ConvNeXt-Tiny occupent l'optimum haute précision sur
+GPU ($\sim$9\,ms), tandis que MobileNetV3-Large (25,3\,ms CPU) et EfficientNet-B0 (70,3\,ms CPU) restent les
+meilleurs compromis pour un déploiement temps réel léger sur CPU (testé en démo webcam avec lissage temporel
+sur 7 images).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/pareto_precision_latence.png}
+\caption{Front de Pareto précision hors domaine (F1 macro moyen) en fonction de la latence d'inférence CPU (\emph{batch size} 1).
+ConvNeXt-Tiny et DINOv2 (2 phases) déplacent nettement la frontière par rapport aux CNN classiques, tandis
+que MobileNetV3-Large et EfficientNet-B0 restent optimaux sur CPU.}
+\label{fig:pareto}
+\end{figure}
 % =========================================================================================================
 \section{Conclusion}
 
@@ -474,18 +567,24 @@ problème. Changer de représentation est encore plus efficace : les points clé
 une cascade de détection, généralisent bien mieux d'une base à l'autre et d'une personne à l'autre, et leur
 combinaison avec le modèle image donne le meilleur compromis.
 
-\paragraph{Limites.} Une seule base d'entraînement, avec une seule personne ; changer de base change
-plusieurs facteurs à la fois (personne, fond, résolution), sans qu'on puisse les séparer ; plusieurs
-techniques n'ont été testées qu'avec une graine ; la combinaison et la cascade dépendent d'un détecteur
-externe, MediaPipe.
+Enfin, l'extension multi-domaines (55\,\% réel, 45\,\% synthétique) couplée à un backbone moderne
+(ConvNeXt-Tiny ou DINOv2 dégelé) et à des points clés enrichis (92D) porte la généralisation à 80,2\,\% sur
+de vraies photos hors domaine et 82,1\,\% sur les 10 signeurs d'ASL-HG, tout en supprimant l'effondrement
+sur le signeur P3.
 
-\paragraph{Perspectives.} Entraîner sur plusieurs bases à la fois ; combiner label smoothing et
-augmentation forte, que nous n'avons testés que séparément ; améliorer la détection sur les images très
-recadrées (Sign MNIST) ; apprendre la pondération de la combinaison sur une base de validation d'un autre
-domaine ; constituer une petite base de test avec nos propres mains.
+\paragraph{Limites.} En mono-base, changer de jeu modifie plusieurs facteurs simultanément (personne, fond,
+résolution). En multi-domaines, la validation réelle Roboflow reste petite (132 images), les runs lourds
+(DINOv2, ConvNeXt) n'ont été lancés qu'avec une graine faute de budget GPU, et les points clés 92D ont été
+évalués sans la cascade de détection. Enfin, les lettres dynamiques (J, Z) restent hors périmètre et les
+confusions persistent entre poings fermés (A, E, M, N, S, T).
+
+\paragraph{Perspectives.} Réunir dans un seul pipeline la cascade de détection MediaPipe et les descripteurs
+92D (avec entraînement multi-domaines sur 3 graines) ; évaluer une perte métrique (ArcFace) sur le cluster
+des poings fermés ; exporter un modèle léger en ONNX/INT8 pour CPU ; et valider le système sur une base de
+test maison filmée avec nos propres mains (gauche et droite).
 
 \paragraph{Code et données.} Code, commandes et tableaux complets :
-\url{https://github.com/MarieGozlan/asl-generalisation}. Les données ne sont pas dans le dépôt : les quatre
+\url{https://github.com/MarieGozlan/asl-generalisation}. Les données ne sont pas dans le dépôt : les six
 bases sont publiques (références ci-dessous) et le dépôt fournit les scripts qui les préparent.
 
 {
