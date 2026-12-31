@@ -61,7 +61,7 @@ COMBINAISONS = {
 def scores(run_dir: Path) -> dict:
     """Accuracy et F1 macro (toutes les images) par jeu de test, hors images dégradées."""
     out = {}
-    for e in json.loads((run_dir / "results.json").read_text())["evals"]:
+    for e in json.loads((run_dir / "results.json").read_text(encoding="utf-8"))["evals"]:
         if not e.get("corruption") and e["set"] in SETS:
             out[e["set"]] = (e["accuracy_all"], e["f1_macro"])
     for s in SETS:  # jeux évalués après coup (asl.evaluate) : relus dans les prédictions si absents
@@ -108,7 +108,7 @@ def main(argv=None):
                                     f1_moyenne=round(fm, 1), f1_ecart_type=round(fsd, 1)))
 
     def write(name, rows):
-        with open(args.out / name, "w", newline="") as f:
+        with open(args.out / name, "w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=list(rows[0]))
             w.writeheader()
             w.writerows(rows)
@@ -123,7 +123,7 @@ def main(argv=None):
         for r in CONFIGS[cfg][1]:
             if not (args.runs / r / "results.json").exists():
                 continue
-            for e in json.loads((args.runs / r / "results.json").read_text())["evals"]:
+            for e in json.loads((args.runs / r / "results.json").read_text(encoding="utf-8"))["evals"]:
                 if e.get("protocol") == "robustesse" and e.get("base") == "asl_hg":
                     acc.setdefault(e["corruption"], []).append(e["accuracy_all"])
         for c, v in acc.items():
@@ -137,7 +137,7 @@ def main(argv=None):
     for d, desc in COMBINAISONS.items():
         f = args.runs / d / "combinaison.csv"
         if f.exists():
-            for row in csv.DictReader(open(f)):
+            for row in csv.DictReader(open(f, encoding="utf-8")):
                 if row["set"] in SETS:
                     comb.append(dict(combinaison=desc, jeu=SETS[row["set"]], main_trouvee=row["main_trouvee"],
                                      **{k: round(float(row[k]) * 100, 1) for k in
@@ -150,7 +150,7 @@ def main(argv=None):
     for d, desc in [("loso_kp_asl_hg", "Points clés (cascade)"), ("loso_kp_aug_asl_hg", "Points clés (cascade), augmentés")]:
         f = args.runs / d / "loso_summary.json"
         if f.exists():
-            folds = json.loads(f.read_text())["folds"]
+            folds = json.loads(f.read_text(encoding="utf-8"))["folds"]
             m, sd = mean_std([x["accuracy"] for x in folds])
             loso.append(dict(modele=desc, n_personnes=len(folds), accuracy_moyenne=round(m, 1),
                              accuracy_ecart_type=round(sd, 1),
