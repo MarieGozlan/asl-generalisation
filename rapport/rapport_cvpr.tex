@@ -139,7 +139,8 @@ Toutes les bases sont ramenées aux 24 lettres statiques et à un format commun 
 \item \textbf{ASL Alphabet}~\cite{kaggle_aslalphabet} (entraînement) : une personne et un décor d'après les
 images (la base ne le documente pas) ; nous
 utilisons 1\,000 images par lettre. Beaucoup d'images sont à contre-jour (main en silhouette).
-\item \textbf{ASL Alphabet Test}~\cite{kaggle_asltest} : 720 photos (30 par lettre), décors variés,
+\item \textbf{ASL Alphabet Test}~\cite{kaggle_asltest} : malgré son nom, une base distincte, publiée par
+un autre auteur ; 720 photos (30 par lettre), décors variés,
 souvent en extérieur. L'archive contient chaque image en double : les doublons exacts (même empreinte MD5)
 sont retirés.
 \item \textbf{ASL-HG}~\cite{pranto2026aslhg} : 10 personnes identifiées (P1 à P10), photos prises au
@@ -153,10 +154,11 @@ niveaux de gris, main recadrée au plus près. Très éloignée des autres bases
 l'entraînement ; la seconde, faite de vraies photos variées, sert de validation et de test.
 \end{itemize}
 
-\begin{figure}[t]
+\begin{figure}[b]
 \centering
 \includegraphics[width=\linewidth]{figures/bases.png}
-\caption{Les mêmes lettres dans chaque base. Le modèle est entraîné uniquement sur la première ligne.}
+\caption{Les mêmes lettres dans les quatre bases de l'étude principale. Dans cette étude, le modèle est
+entraîné sur la première ligne seulement ; les trois autres bases servent au test.}
 \label{fig:bases}
 \end{figure}
 
