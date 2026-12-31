@@ -189,9 +189,9 @@ l'entropie croisée
 \mathcal{L} = -\frac{1}{N}\sum_{i=1}^{N}\sum_{k=1}^{K} y_{ik}\,\log p_\theta(k\mid x_i),\qquad K=24,
 \label{eq:ce}
 \end{equation}
-avec AdamW~\cite{loshchilov2019adamw} (décroissance des poids $10^{-4}$), un taux d'apprentissage maximal de
-$10^{-3}$ suivant un schéma \emph{one-cycle}~\cite{smith2019superconvergence}, des lots de 64 images tirés
-de façon équilibrée entre les lettres, 5 époques (8 avec augmentation ou label smoothing) et un arrêt
+où $y_{ik}$ vaut 1 si l'image $i$ représente la lettre $k$ et 0 sinon, avec AdamW~\cite{loshchilov2019adamw} (décroissance des poids $10^{-4}$), un taux d'apprentissage maximal de
+$10^{-3}$ suivant un schéma \emph{one-cycle}~\cite{smith2019superconvergence}, des lots de 64 images mélangées
+aléatoirement (chaque lettre a le même nombre d'images), 5 époques (8 avec augmentation ou label smoothing) et un arrêt
 anticipé après 3 époques sans progrès en validation. En variante \emph{recadrée}, l'image est coupée
 autour de la main détectée (boîte carrée englobant les 21 points, marge de 25\,\%) ; si aucune main n'est
 détectée, l'image entière est utilisée.
@@ -201,8 +201,8 @@ détectée, l'image entière est utilisée.
 \paragraph{Augmentation de données.} \emph{Légère} : recadrage aléatoire (80 à 100\,\% de la surface) et
 rotation de $\pm 15^\circ$. \emph{Forte} : en plus, luminosité et contraste multipliés par un facteur tiré
 dans $[0{,}5\,;\,1{,}5]$, saturation dans $[0{,}6\,;\,1{,}4]$, légère variation de teinte, passage en niveaux
-de gris (15\,\% des images), flou gaussien (30\,\%) et effacement d'un rectangle (30\,\%). Jamais de
-retournement horizontal, qui changerait une main droite en main gauche. Chaque image est transformée à
+de gris (15\,\% des images), flou gaussien (30\,\%) et effacement d'un rectangle (30\,\%). Dans l'étude principale,
+jamais de retournement horizontal, qui changerait une main droite en main gauche. Chaque image est transformée à
 nouveau à chaque époque.
 
 \paragraph{Label smoothing.} Dans \eqref{eq:ce}, la cible devient
@@ -214,7 +214,7 @@ $\lambda \sim \mathrm{Beta}(0{,}2,\,0{,}2)$. CutMix~\cite{yun2019cutmix} colle u
 $x_a$ ($\lambda \sim \mathrm{Beta}(1,1)$, recalculé d'après la surface réellement collée).
 
 \paragraph{Fine-tuning en deux phases.} Seule la dernière couche est entraînée pendant 2 époques
-($10^{-3}$), puis tout le réseau ($10^{-4}$).
+($10^{-3}$), puis tout le réseau pendant 6 époques ($10^{-4}$).
 
 \subsection{Points clés et cascade de détection}
 \label{sec:pointscles}
@@ -428,7 +428,10 @@ réglages classiques déplacent peu le score sur les autres bases. Un taux d'app
 ne changent presque rien hors de la base d'entraînement. Geler le réseau pré-entraîné et n'entraîner que
 la dernière couche est nettement insuffisant : les caractéristiques d'ImageNet ne suffisent pas à
 distinguer des configurations de doigts. MobileNetV3~\cite{howard2019mobilenetv3}, plus léger, fait moins
-bien que ResNet-18 avec la même augmentation.
+bien que ResNet-18 avec la même augmentation. Le score de validation, mesuré sur ASL Alphabet, ne prédit
+donc pas la généralisation. Nous n'avons pas mené de recherche systématique des hyperparamètres (par grille
+ou aléatoire), faute de temps et pour nous concentrer sur les autres approches ; pour être utile, elle
+demanderait de valider sur une autre base, comme le fait la partie multi-domaines avec Roboflow.
 
 \begin{table}[t]
 \centering
@@ -634,13 +637,15 @@ de régularisation.
 
 \paragraph{Limites.} En mono-base, la base d'entraînement ne montre qu'une personne, et changer de jeu modifie
 plusieurs facteurs simultanément (personne, fond, résolution), sans qu'on puisse les séparer ; Mixup, CutMix
-et les hyperparamètres n'ont été testés qu'avec une graine. La combinaison, la cascade et l'hybride
+et les hyperparamètres n'ont été testés qu'avec une graine, un par un, sans toucher à la taille des lots
+ni à la décroissance des poids. La combinaison, la cascade et l'hybride
 dépendent d'un détecteur externe, MediaPipe. En multi-domaines, la validation réelle Roboflow reste petite (132 images), les runs lourds
 (DINOv2, ConvNeXt) n'ont été lancés qu'avec une graine faute de budget GPU, et les points clés 92D ont été
 évalués sans la cascade de détection. Enfin, les lettres dynamiques (J, Z) restent hors périmètre et les
 confusions persistent entre poings fermés (A, E, M, N, S, T).
 
-\paragraph{Perspectives.} Améliorer la détection sur les images très recadrées (Sign MNIST) ; réunir dans un seul pipeline la cascade de détection MediaPipe et les descripteurs
+\paragraph{Perspectives.} Mener une recherche des hyperparamètres par grille ou aléatoire, validée sur
+une autre base que celle d'entraînement ; améliorer la détection sur les images très recadrées (Sign MNIST) ; réunir dans un seul pipeline la cascade de détection MediaPipe et les descripteurs
 92D (avec entraînement multi-domaines sur 3 graines) ; évaluer une perte métrique (ArcFace) sur le cluster
 des poings fermés ; exporter un modèle léger en ONNX/INT8 pour CPU ; et valider le système sur une base de
 test maison filmée avec nos propres mains (gauche et droite).
