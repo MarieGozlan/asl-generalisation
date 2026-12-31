@@ -67,6 +67,11 @@ image par image) :
 | ASL-HG | 11 786 | 81,2 % | 82,1 % | non enregistré | |
 | Sign MNIST | 2 492 | 55,6 % | 55,6 % | 1 / 0 | p = 1 |
 
+**Label smoothing des modèles multi-domaines** : dans les tableaux de `fusion_v2/` et `fusion_v3/`, la colonne
+`label_smoothing` indique 0 pour les réseaux entraînés en deux phases, mais la valeur appliquée était 0,05. Le code la
+fixait sans l'enregistrer ; c'est corrigé depuis le commit `81bdd7c`. Dans l'étude principale (`v3_generalisation/`),
+l'essai en deux phases a bien un label smoothing de 0.
+
 Les poids des modèles (`model.pt`) et les prédictions image par image ne sont pas versionnés.
 
 **Pourquoi les chiffres de V1 et V3 diffèrent pour une même configuration** : V1 n'avait qu'un run par
