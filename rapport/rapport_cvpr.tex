@@ -40,24 +40,24 @@ CentraleSupélec -- cours de Deep Learning (H. Le Borgne), 2026-2027}
 % =========================================================================================================
 \begin{abstract}
 Les modèles qui reconnaissent l'alphabet de la langue des signes américaine (ASL) à partir d'images
-affichent souvent plus de 99\,\% de réussite, mais ces scores sont mesurés sur des images de la même base
-que l'entraînement : même personne, même décor, même caméra. Nous étudions ce que deviennent ces
-performances sur des bases \emph{jamais vues}. Un ResNet-18 ajusté sur ASL Alphabet (une seule personne,
-un seul décor) atteint 99,99\,\% avec un découpage aléatoire, 74\,\% avec un découpage par blocs qui écarte
-les quasi-doublons, et seulement 50\,\% sur deux bases de vraies photos (ASL Alphabet Test, ASL-HG). Nous
-comparons trois familles de solutions : (i) des techniques de régularisation vues en cours (augmentation
-de données, label smoothing, Mixup, CutMix, fine-tuning en deux phases, hyperparamètres) ; (ii) un
-changement de représentation, en classant les 21 points de la main extraits par MediaPipe, avec une cascade
-de détection que nous proposons pour retrouver les mains mal éclairées ; (iii) la combinaison des deux
-modèles. L'augmentation photométrique (+7 points sur ASL-HG, +27 sur Sign MNIST, et une nette robustesse
-aux dégradations) et le label smoothing (+16 points sur ASL Alphabet Test, +10 sur ASL-HG) sont les
-techniques les plus efficaces pour le modèle image, mais elles ne s'additionnent pas ; les points clés généralisent le mieux (88,6\,\% sur
-ASL Alphabet Test, 69,3\,\% sur ASL-HG, 96\,\% sur une personne inconnue d'ASL-HG) ; leur combinaison avec
-le modèle image donne le meilleur compromis. Les résultats principaux sont moyennés sur trois graines. Enfin, nous levons la limite d'une base unique par un entraînement multi-domaines (55\,\% réel, 45\,\%
-synthétique) combinant architectures modernes (ConvNeXt-Tiny, DINOv2) et points clés géométriques enrichis
-à 92 dimensions : la fusion tardive calibrée sur validation externe ($\alpha = 0{,}35$) atteint 80,2\,\% sur
-de vraies photos hors domaine (Roboflow) et 82,1\,\% sur les 10 signeurs d'ASL-HG, sans effondrement sur le
-signeur atypique P3.
+affichent souvent d'excellents scores, mais ces résultats sont mesurés sur des images de la même base que
+l'entraînement : même personne, même décor, même caméra. Un ResNet-18 ajusté sur ASL Alphabet atteint, sur
+cette même base, 99,99\,\% avec un découpage aléatoire et 74 à 80\,\% avec un découpage par blocs qui
+écarte les quasi-doublons, mais seulement 50\,\% sur deux bases jamais vues (ASL Alphabet Test, ASL-HG).
+Nous comparons quatre familles de solutions : (i) des techniques de régularisation vues en cours
+(augmentation de données, label smoothing, Mixup, CutMix\dots) ; (ii) un changement de représentation, en
+classant les 21 points de la main extraits par MediaPipe, avec une cascade de détection que nous proposons
+pour retrouver les mains mal éclairées ; (iii) la combinaison des deux modèles ; (iv) la diversification des
+données d'entraînement par des images de synthèse. Sur les bases jamais vues, et par rapport à la référence,
+les techniques les plus efficaces pour le modèle image sont l'augmentation photométrique (+7 points sur ASL-HG
+, +27 sur Sign MNIST, et une nette robustesse aux dégradations) et le label smoothing (+16 points sur ASL
+Alphabet Test, +10 sur ASL-HG), mais elles ne se cumulent pas. Les points clés généralisent le mieux : 88,6\,\%
+ sur ASL Alphabet Test et 69,3\,\% sur ASL-HG ; entraînés et testés sur ASL-HG, ils reconnaissent à 96\,\%
+ une personne absente de l'entraînement. Combinés au modèle image, ils donnent les résultats les plus
+réguliers d'une base à l'autre. Enfin, avec 45\,\% d'images de synthèse à l'entraînement, le même ResNet-18
+atteint 70,7\,\% sur ASL-HG, contre 59,5\,\% au mieux avec régularisation, et un modèle associant
+ConvNeXt-Tiny et des points clés enrichis obtient 80,2\,\% sur de vraies photos jamais vues (Roboflow) et
+82,1\,\% sur ASL-HG.
 \end{abstract}
 
 % =========================================================================================================
@@ -270,8 +270,8 @@ $\text{Score}_{50/50} = \tfrac{1}{2}(\text{F1}_{\text{synth}} + \text{F1}_{\text
 2\,400 images synthétiques et 132 vraies photos issues de Roboflow~\cite{roboflow_asl_letters} (boîte
 englobante $+15\,\%$), puis évalués en une passe sur trois domaines jamais vus : Roboflow Test (520 vraies
 photos), ASL-HG complet (23\,553 images uniques ; 11\,786 alignées avec le cache MediaPipe pour les modèles
-squelettiques) et Sign MNIST (7\,172 images). Les entraînements sont menés sur GPU T4 en précision mixte
-\texttt{fp16} (1 graine) avec augmentation forte, \emph{label smoothing} ($\varepsilon=0{,}05$) et
+squelettiques) et Sign MNIST (7\,172 images ; 2\,492 pour les modèles squelettiques). Les entraînements
+sont menés sur GPU T4 en précision mixte \texttt{fp16} (1 graine) avec augmentation forte et
 fine-tuning en deux phases (2 époques tête seule, 6 époques dégel complet).
 
 \paragraph{Points clés enrichis (92D) et fusion tardive calibrée.}
@@ -545,7 +545,10 @@ sens de notre choix de ne pas retourner les images.
 \caption{Benchmark multi-domaines (mix 55\,\% réel / 45\,\% synthétique, augmentation forte, 1 graine).
 Accuracy (\%) sur trois domaines jamais vus, robustesse moyenne sur 24 tests de corruptions sur Roboflow
 (8 dégradations $\times$ niveaux 1, 3, 5) et latence médiane (\emph{batch size} 1). Les latences ne comptent pas la détection MediaPipe, nécessaire au MLP 92D et
-à l'hybride.}
+à l'hybride. Ces deux modèles sont évalués sur ASL-HG et Sign MNIST sur des sous-ensembles (11\,786 et
+2\,492 images, celles dont les points clés sont en cache), les autres sur les bases complètes (23\,553 et
+7\,172) : sur ces deux colonnes, la comparaison n'est qu'indicative. Sur Roboflow, tous les modèles voient
+les mêmes 520 images.}
 \label{tab:multidomaine}
 \small
 \setlength{\tabcolsep}{3.5pt}
