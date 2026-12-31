@@ -14,6 +14,23 @@ from .letters import NUM_CLASSES, STATIC_LETTERS
 
 NO_HAND = -1  # « prédiction » attribuée aux images sans main détectée
 
+# Figures du rapport : trois couleurs, toujours dans cet ordre, distinguables par un lecteur daltonien.
+COULEURS = ("#257de0", "#f47230", "#00b894")
+GRIS = "#666666"
+
+
+def style_rapport():
+    """Réglages matplotlib des figures du rapport : petite police sans empattement, axes discrets, PDF vectoriel."""
+    plt.rcParams.update({
+        "font.family": "sans-serif", "font.sans-serif": ["Arial", "Helvetica", "DejaVu Sans"], "font.size": 7,
+        "axes.titlesize": 7.5, "axes.labelsize": 7, "legend.fontsize": 6.5, "xtick.labelsize": 6.5,
+        "ytick.labelsize": 6.5, "axes.spines.top": False, "axes.spines.right": False, "axes.edgecolor": "#b5b5b5",
+        "axes.linewidth": 0.6, "axes.grid": True, "axes.axisbelow": True, "grid.color": "#e5e5e5",
+        "grid.linewidth": 0.5, "xtick.color": GRIS, "ytick.color": GRIS, "xtick.major.width": 0.6,
+        "ytick.major.width": 0.6, "xtick.major.size": 2.5, "ytick.major.size": 2.5, "legend.frameon": False,
+        "lines.linewidth": 1.5, "lines.markersize": 4, "pdf.fonttype": 42,
+    })
+
 
 def compute_metrics(y_true, y_pred, missing_labels=()) -> dict:
     """Métriques sur les lettres présentes (images classées + images sans main).
@@ -90,7 +107,7 @@ def plot_curves(history, path, title=""):
 
 
 def save_predictions(path, keys, y_true, y_pred, confidence):
-    with open(path, "w", newline="") as f:
+    with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["image", "vraie", "predite", "confiance", "correct"])
         for k, t, p, c in zip(keys, y_true, y_pred, confidence):

@@ -218,25 +218,48 @@ def mix_batch(x: torch.Tensor, y: torch.Tensor, mode: str = "none", alpha: float
     raise ValueError(f"mélange inconnu : {mode}")
 
 
+SCHEDULERS = ("onecycle", "constant", "cosine", "step", "cyclic")
+
+
+def build_scheduler(opt, name: str, lr: float, total_steps: int, steps_per_epoch: int):
+    """Évolution du taux d'apprentissage, mise à jour après chaque lot. Renvoie None s'il reste constant.
+
+    - onecycle : montée jusqu'à lr puis descente presque à zéro (défaut) ;
+    - constant : lr du début à la fin ;
+    - cosine   : descente en demi-cosinus de lr à zéro ;
+    - step     : lr divisé par 10 au tiers et aux deux tiers de l'entraînement ;
+    - cyclic   : allers-retours entre lr / 10 et lr (une montée ou une descente = 4 époques).
+    """
+    S = torch.optim.lr_scheduler
+    if name == "onecycle":
+        # OneCycleLR divise par (nb de pas d'échauffement - 1) : il faut au moins 2 pas
+        # d'échauffement et au moins 1 pas de décroissance, sinon division par zéro.
+        if total_steps < 4:
+            return None
+        return S.OneCycleLR(opt, max_lr=lr, total_steps=total_steps, pct_start=max(0.1, 2.0 / total_steps))
+    if name == "constant":
+        return None
+    if name == "cosine":
+        return S.CosineAnnealingLR(opt, T_max=total_steps)
+    if name == "step":
+        return S.StepLR(opt, step_size=max(1, total_steps // 3), gamma=0.1)
+    if name == "cyclic":
+        return S.CyclicLR(opt, base_lr=lr / 10, max_lr=lr, step_size_up=4 * steps_per_epoch, cycle_momentum=False)
+    raise ValueError(f"évolution du taux d'apprentissage inconnue : {name} (choix : {SCHEDULERS})")
+
+
 def _run_phase(model, dl_train, dl_val, device, phase_id: int, start_epoch: int, num_epochs: int,
                lr: float, weight_decay: float, label_smoothing: float, patience: int,
                precision: str, selection_metric: str, dl_val_synth, dl_val_real,
-               best_score: float, best_state, checkpoint, log, mix: str = "none", mix_alpha: float | None = None):
+               best_score: float, best_state, checkpoint, log, mix: str = "none", mix_alpha: float | None = None,
+               scheduler: str = "onecycle", monitor: dict | None = None):
     amp_enabled, amp_dtype, use_scaler = resolve_amp(device, precision)
     crit = nn.CrossEntropyLoss(label_smoothing=label_smoothing)
     params = [p for p in model.parameters() if p.requires_grad]
     opt = torch.optim.AdamW(params, lr=lr, weight_decay=weight_decay)
 
     total_steps = num_epochs * len(dl_train)
-    # OneCycleLR divise par (nb de pas d'échauffement - 1) : il faut au moins 2 pas
-    # d'échauffement et au moins 1 pas de décroissance, sinon division par zéro.
-    if total_steps >= 4:
-        pct_start = max(0.1, 2.0 / total_steps)
-        sched = torch.optim.lr_scheduler.OneCycleLR(
-            opt, max_lr=lr, total_steps=total_steps, pct_start=pct_start
-        )
-    else:
-        sched = None
+    sched = build_scheduler(opt, scheduler, lr, total_steps, len(dl_train))
 
     scaler = (
         torch.amp.GradScaler(device.type, enabled=use_scaler)
@@ -267,13 +290,13 @@ def _run_phase(model, dl_train, dl_val, device, phase_id: int, start_epoch: int,
                 scale_before = scaler.get_scale()
                 scaler.step(opt)
                 scaler.update()
-                if sched is not None and scaler.get_scale() >= scale_before and sched.last_epoch + 1 < sched.total_steps:
+                if sched is not None and scaler.get_scale() >= scale_before and sched.last_epoch + 1 < total_steps:
                     sched.step()
             else:
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(params, 1.0)
                 opt.step()
-                if sched is not None and sched.last_epoch + 1 < sched.total_steps:
+                if sched is not None and sched.last_epoch + 1 < total_steps:
                     sched.step()
             loss_sum += loss.item() * y.numel()
             pred = logits.argmax(1)
@@ -292,6 +315,9 @@ def _run_phase(model, dl_train, dl_val, device, phase_id: int, start_epoch: int,
             val_score=val_m["val_score"],
             seconds=time.time() - t0,
         )
+        for name, (dl, n_missing) in (monitor or {}).items():  # pour les courbes seulement, jamais pour choisir
+            ys, ps, _, _ = predict(model, dl, device, precision=precision)
+            h[f"acc_{name}"] = float((ys == ps).sum()) / max(1, len(ys) + n_missing)
         history.append(h)
 
         extra = ""
@@ -320,8 +346,13 @@ def train(model, dl_train, dl_val, device, epochs=5, lr=1e-3, weight_decay=1e-4,
           patience=3, checkpoint=None, log=print, precision: str = "auto",
           two_phase: bool = False, phase1_epochs: int = 2,
           selection_metric: str = "val_acc", dl_val_synth=None, dl_val_real=None,
-          freeze_backbone: bool = False, mix: str = "none", mix_alpha: float | None = None):
-    """Entraîne avec AdamW + OneCycleLR (1 phase classique, backbone gelé, ou 2 phases gel -> dégel)."""
+          freeze_backbone: bool = False, mix: str = "none", mix_alpha: float | None = None,
+          scheduler: str = "onecycle", monitor: dict | None = None):
+    """Entraîne avec AdamW (1 phase classique, backbone gelé, ou 2 phases gel -> dégel).
+
+    scheduler : évolution du taux d'apprentissage (voir build_scheduler).
+    monitor : {nom: (DataLoader, nombre d'images sans main)}, jeux dont l'accuracy est relevée à chaque époque.
+    """
     if len(dl_train) == 0:
         raise ValueError("Jeu d'entraînement vide (ou plus petit qu'un batch) : réduisez --batch-size.")
 
@@ -340,7 +371,7 @@ def train(model, dl_train, dl_val, device, epochs=5, lr=1e-3, weight_decay=1e-4,
         h1, best_score, best_state = _run_phase(
             model, dl_train, dl_val, device, 1, 1, epochs, lr, weight_decay, label_smoothing,
             patience, precision, selection_metric, dl_val_synth, dl_val_real, best_score, best_state, checkpoint, log,
-            mix, mix_alpha,
+            mix, mix_alpha, scheduler, monitor,
         )
         history.extend(h1)
     elif can_two_phase:
@@ -351,7 +382,7 @@ def train(model, dl_train, dl_val, device, epochs=5, lr=1e-3, weight_decay=1e-4,
         h1, best_score, best_state = _run_phase(
             model, dl_train, dl_val, device, 1, 1, ep1, lr, weight_decay, label_smoothing,
             0, precision, selection_metric, dl_val_synth, dl_val_real, best_score, best_state, checkpoint, log,
-            mix, mix_alpha,
+            mix, mix_alpha, scheduler, monitor,
         )
         history.extend(h1)
 
@@ -363,14 +394,14 @@ def train(model, dl_train, dl_val, device, epochs=5, lr=1e-3, weight_decay=1e-4,
         h2, best_score, best_state = _run_phase(
             model, dl_train, dl_val, device, 2, len(history) + 1, ep2, lr2, weight_decay, label_smoothing,
             patience, precision, selection_metric, dl_val_synth, dl_val_real, best_score, best_state, checkpoint, log,
-            mix, mix_alpha,
+            mix, mix_alpha, scheduler, monitor,
         )
         history.extend(h2)
     else:
         h1, best_score, best_state = _run_phase(
             model, dl_train, dl_val, device, 1, 1, epochs, lr, weight_decay, label_smoothing,
             patience, precision, selection_metric, dl_val_synth, dl_val_real, best_score, best_state, checkpoint, log,
-            mix, mix_alpha,
+            mix, mix_alpha, scheduler, monitor,
         )
         history.extend(h1)
 

@@ -41,7 +41,7 @@ def read_predictions(run: Path, set_name: str):
     if not path.exists():
         available = sorted(p.stem.replace("__", "/") for p in (Path(run) / "predictions").glob("*.csv"))
         raise SystemExit(f"Pas de prédictions pour {set_name!r}. Disponibles : {available}")
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return list(csv.DictReader(f))
 
 

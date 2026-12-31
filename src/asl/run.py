@@ -38,7 +38,7 @@ from .data import (
     split,
     stable_seed,
 )
-from .engine import benchmark_latency, get_device, predict_proba, set_seed, train
+from .engine import SCHEDULERS, benchmark_latency, get_device, predict_proba, set_seed, train
 from .letters import NUM_CLASSES
 from .metrics import compute_metrics, plot_confusion, plot_curves, save_predictions
 from .models import ARCHS, build_model, count_params
@@ -91,13 +91,13 @@ def gather(args, log):
 
         for b in args.eval or []:
             if b not in others:
-                others[b] = load_base(b, args.std_root, args.eval_max_per_class)
+                others[b] = load_base(b, args.std_root, args.eval_max_per_class, args.input == "keypoints")
                 log(f"[{b}] évaluation : {describe(others[b])}")
         return train_s, val_s, {}, others
 
     train_s, val_s, tests = [], [], {}
     for b in args.train:
-        samples = load_base(b, args.std_root, args.max_per_class)
+        samples = load_base(b, args.std_root, args.max_per_class, args.input == "keypoints")
         tr, va, te = split(samples, args.split, seed=args.seed,
                            test_persons=args.test_persons, val_persons=args.val_persons)
         log(f"[{b}] train : {describe(tr)}")
@@ -114,7 +114,7 @@ def gather(args, log):
         if b in args.train:
             log(f"[{b}] ignorée en évaluation « autre base » : elle sert déjà à l'entraînement.")
             continue
-        others[b] = load_base(b, args.std_root, args.eval_max_per_class)
+        others[b] = load_base(b, args.std_root, args.eval_max_per_class, args.input == "keypoints")
         log(f"[{b}] évaluation : {describe(others[b])}")
     return train_s, val_s, tests, others
 
@@ -239,17 +239,22 @@ def run_corruptions(model, inputs, test, base, out, device, args, log):
 # ---------------------------------------------------------------------------
 # Une expérience
 # ---------------------------------------------------------------------------
-def run_once(args, out: Path) -> dict:
-    out.mkdir(parents=True, exist_ok=True)
-    log = Logger(out / "log.txt")
-    set_seed(args.seed)
+def setup_keypoints(args):
+    """Détecteur et caractéristiques des points clés, à fixer avant de lire une base."""
     if args.input != "image":
         from .keypoints import set_detector, set_features
         set_detector(args.detector)
         set_features(args.kp_features)
+
+
+def run_once(args, out: Path) -> dict:
+    out.mkdir(parents=True, exist_ok=True)
+    log = Logger(out / "log.txt")
+    set_seed(args.seed)
+    setup_keypoints(args)
     device = get_device()
     cfg = {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()}
-    (out / "config.json").write_text(json.dumps(cfg, indent=2, ensure_ascii=False))
+    (out / "config.json").write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
     log(f"=== {args.name} ({out}) — device {device} ===")
 
     train_s, val_s, tests, others = gather(args, log)
@@ -292,9 +297,17 @@ def run_once(args, out: Path) -> dict:
     from .keypoints import KP_FEATURES
     model = build_model(args.input, args.arch, NUM_CLASSES, pretrained=not args.no_pretrained,
                         dropout=args.dropout, freeze=args.freeze,
-                        in_features=KP_FEATURES[args.kp_features]).to(device)
+                        in_features=KP_FEATURES[args.kp_features], mlp_hidden=args.mlp_hidden,
+                        mlp_layers=args.mlp_layers, mlp_batchnorm=args.mlp_batchnorm).to(device)
     log(f"Modèle : {args.input} / {args.arch if args.input != 'keypoints' else 'MLP'}, "
         f"{count_params(model) / 1e6:.2f} M paramètres ({count_params(model, True) / 1e6:.2f} M entraînés)")
+
+    monitor = {}
+    if args.suivi:
+        for name, samples in [(f"{b}_test", te) for b, te in tests.items()] + list(others.items()):
+            ds, _, missing_labels, _ = inputs.eval_set(samples)
+            # Générateur à part : le suivi ne change pas les tirages aléatoires de l'entraînement.
+            monitor[name] = (DataLoader(ds, shuffle=False, generator=torch.Generator(), **kw), len(missing_labels))
 
     t0 = time.time()
     history, best_epoch, best_val = train(
@@ -304,10 +317,10 @@ def run_once(args, out: Path) -> dict:
         precision=args.precision, two_phase=args.two_phase_finetune,
         phase1_epochs=args.phase1_epochs, selection_metric=args.selection_metric,
         dl_val_synth=dl_va_synth, dl_val_real=dl_va_real,
-        mix=args.mix, mix_alpha=args.mix_alpha,
+        mix=args.mix, mix_alpha=args.mix_alpha, scheduler=args.scheduler, monitor=monitor,
     )
     train_time = time.time() - t0
-    with open(out / "history.csv", "w", newline="") as f:
+    with open(out / "history.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(history[0]))
         w.writeheader()
         w.writerows(history)
@@ -351,7 +364,8 @@ def run_once(args, out: Path) -> dict:
     best_val_acc = max((h["val_acc"] for h in history), default=0.0)
     try:
         import subprocess as _sp
-        _git_hash = _sp.check_output(['git', 'rev-parse', '--short', 'HEAD'], cwd=Path(__file__).resolve().parents[2], text=True).strip()
+        _git_hash = _sp.check_output(['git', 'rev-parse', '--short', 'HEAD'], cwd=Path(__file__).resolve().parents[2], text=True,
+                                     stderr=_sp.DEVNULL).strip()
     except Exception:
         _git_hash = None
     results = dict(
@@ -364,7 +378,7 @@ def run_once(args, out: Path) -> dict:
         latency_ms_cpu=latency["latency_ms_cpu"],
         evals=evals,
     )
-    (out / "results.json").write_text(json.dumps(results, indent=2, ensure_ascii=False))
+    (out / "results.json").write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
     log(f"Résultats : {out / 'results.json'}")
     return results
 
@@ -372,7 +386,8 @@ def run_once(args, out: Path) -> dict:
 def run_loso(args, out: Path):
     """Leave-one-subject-out : chaque personne passe une fois en test."""
     assert len(args.train) == 1, "--loso fonctionne avec une seule base d'entraînement"
-    persons = persons_of(load_base(args.train[0], args.std_root, args.max_per_class))
+    setup_keypoints(args)
+    persons = persons_of(load_base(args.train[0], args.std_root, args.max_per_class, args.input == "keypoints"))
     if len(persons) < 3 or persons == ["inconnu"]:
         raise SystemExit(f"Personnes identifiées : {persons}. Il en faut au moins 3 pour --loso.")
     folds = []
@@ -392,7 +407,7 @@ def run_loso(args, out: Path):
         summary["folds"].append({"personne_test": p, "accuracy": m["accuracy_all"], "f1_macro": m["f1_macro"]})
     summary["accuracy_moyenne"] = float(np.mean(accs))
     summary["accuracy_ecart_type"] = float(np.std(accs))
-    (out / "loso_summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False))
+    (out / "loso_summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"LOSO {args.train[0]} : accuracy {np.mean(accs):.4f} ± {np.std(accs):.4f} sur {len(persons)} personnes")
     return summary
 
@@ -414,6 +429,9 @@ def parse_args(argv=None):
     a.add_argument("--kp-features", default="base", choices=["base", "enrichi"],
                    help="points clés : base = 63 coordonnées (partie mono-base) ; enrichi = 92 "
                         "(symétrie gauche -> droite + 29 descripteurs géométriques, partie multi-domaines)")
+    a.add_argument("--mlp-hidden", type=int, default=256, help="neurones par couche cachée du MLP (points clés)")
+    a.add_argument("--mlp-layers", type=int, default=2, help="couches cachées du MLP (0 = classifieur linéaire)")
+    a.add_argument("--no-mlp-batchnorm", dest="mlp_batchnorm", action="store_false", default=True)
     a.add_argument("--arch", default="resnet18", choices=list(ARCHS))
     a.add_argument("--freeze", action="store_true", help="n'entraîner que la dernière couche")
     a.add_argument("--two-phase-finetune", action="store_true", help="Phase 1 gelée puis Phase 2 dégelée")
@@ -427,6 +445,8 @@ def parse_args(argv=None):
     a.add_argument("--precision", default="auto", choices=["auto", "bf16", "fp16", "fp32"])
     a.add_argument("--epochs", type=int, default=None)
     a.add_argument("--lr", type=float, default=None)
+    a.add_argument("--scheduler", default="onecycle", choices=SCHEDULERS,
+                   help="évolution du taux d'apprentissage pendant l'entraînement")
     a.add_argument("--batch-size", type=int, default=None)
     a.add_argument("--weight-decay", type=float, default=1e-4)
     a.add_argument("--dropout", type=float, default=0.2)
@@ -446,6 +466,9 @@ def parse_args(argv=None):
     a.add_argument("--corruption-max-images", type=int, default=1200)
     a.add_argument("--no-save-model", dest="save_model", action="store_false")
     a.add_argument("--no-latency", dest="measure_latency", action="store_false", default=True)
+    a.add_argument("--suivi", action="store_true",
+                   help="relever aussi l'accuracy des jeux de test à chaque époque (history.csv), pour tracer les "
+                        "courbes ; ne sert jamais à choisir le modèle")
     a.add_argument("--std-root", type=Path, default=STD_ROOT)
     a.add_argument("--out-dir", type=Path, default=Path("runs"))
     a.add_argument("--workers", "--num-workers", dest="workers", type=int, default=2)

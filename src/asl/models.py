@@ -184,24 +184,34 @@ def build_cnn(name: str, num_classes: int, pretrained: bool = True, dropout: flo
 
 
 class KeypointMLP(nn.Module):
-    """Perceptron multicouche sur landmarks MediaPipe -> 24 lettres."""
+    """Perceptron multicouche sur landmarks MediaPipe -> 24 lettres.
 
-    def __init__(self, num_classes: int, in_features: int = 63, hidden: int = 256, dropout: float = 0.3):
+    `layers` couches cachées de `hidden` neurones, chacune suivie de BatchNorm (option), ReLU et dropout.
+    layers=0 : simple classifieur linéaire.
+    """
+
+    def __init__(self, num_classes: int, in_features: int = 63, hidden: int = 256, dropout: float = 0.3,
+                 layers: int = 2, batchnorm: bool = True):
         super().__init__()
         self.in_dim = in_features
-        self.net = nn.Sequential(
-            nn.Linear(in_features, hidden), nn.BatchNorm1d(hidden), nn.ReLU(), nn.Dropout(dropout),
-            nn.Linear(hidden, hidden), nn.BatchNorm1d(hidden), nn.ReLU(), nn.Dropout(dropout),
-            nn.Linear(hidden, num_classes),
-        )
+        blocks, width = [], in_features
+        for _ in range(layers):
+            blocks.append(nn.Linear(width, hidden))
+            if batchnorm:
+                blocks.append(nn.BatchNorm1d(hidden))
+            blocks += [nn.ReLU(), nn.Dropout(dropout)]
+            width = hidden
+        self.net = nn.Sequential(*blocks, nn.Linear(width, num_classes))
 
     def forward(self, x):
         return self.net(x)
 
 
-def build_model(input_mode: str, arch: str, num_classes: int, pretrained=True, dropout=0.2, freeze=False, in_features: int = 63):
+def build_model(input_mode: str, arch: str, num_classes: int, pretrained=True, dropout=0.2, freeze=False,
+                in_features: int = 63, mlp_hidden: int = 256, mlp_layers: int = 2, mlp_batchnorm: bool = True):
     if input_mode == "keypoints":
-        return KeypointMLP(num_classes, in_features=in_features, dropout=max(dropout, 0.1))
+        return KeypointMLP(num_classes, in_features=in_features, hidden=mlp_hidden, dropout=dropout,
+                           layers=mlp_layers, batchnorm=mlp_batchnorm)
     return build_cnn(arch, num_classes, pretrained, dropout, freeze)
 
 

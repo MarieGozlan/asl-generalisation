@@ -14,7 +14,7 @@ from pathlib import Path
 
 import torch
 
-from .bases import STD_ROOT
+from .bases import BASES, STD_ROOT
 from .data import load_base
 from .engine import get_device
 from .letters import NUM_CLASSES
@@ -28,7 +28,8 @@ def load_run(run_dir: Path, device):
     # Clés absentes des runs antérieurs à certaines options : valeurs de l'époque.
     for _k, _v in {"pad_to_square": False, "hflip": False, "precision": "auto",
                    "corruption_max_images": 1200, "workers": 2, "batch_size": 64,
-                   "img_size": 224, "dropout": 0.2}.items():
+                   "img_size": 224, "dropout": 0.2,
+                   "mlp_hidden": 256, "mlp_layers": 2, "mlp_batchnorm": True}.items():
         cfg_dict.setdefault(_k, _v)
     cfg = argparse.Namespace(**cfg_dict)
     # MLP sur points clés : 63 (base) ou 92 (enrichi) entrées, lu dans le checkpoint si la config ne le dit pas.
@@ -38,7 +39,8 @@ def load_run(run_dir: Path, device):
     if not hasattr(cfg, "kp_features"):
         cfg.kp_features = "enrichi" if in_feat == 92 else "base"
     model = build_model(cfg.input, cfg.arch, NUM_CLASSES, pretrained=False, dropout=cfg.dropout,
-                        freeze=False, in_features=in_feat).to(device)
+                        freeze=False, in_features=in_feat, mlp_hidden=cfg.mlp_hidden,
+                        mlp_layers=cfg.mlp_layers, mlp_batchnorm=cfg.mlp_batchnorm).to(device)
     model.load_state_dict(ckpt["state_dict"])
     model.eval()
     return model, cfg
@@ -69,16 +71,18 @@ def main(argv=None):
     log = Logger(args.run / "log.txt")
     inputs = Inputs(cfg, args.bases)
     results_path = args.run / "results.json"
-    results = json.loads(results_path.read_text())
+    results = json.loads(results_path.read_text(encoding="utf-8"))
     for b in args.bases:
-        samples = load_base(b, args.std_root, args.max_per_class)
+        samples = load_base(b, args.std_root, args.max_per_class, cfg.input == "keypoints")
+        # Les bases de validation (choix du poids de l'hybride) ne comptent pas parmi les bases de test.
+        protocol = "validation" if BASES.get(b, {}).get("default_split") == "val" else "autre_base"
         m = evaluate_set(model, inputs, samples, f"{b}/toute_la_base", args.run, device, cfg,
-                         extra=dict(base=b, protocol="autre_base", corruption=None, severity=0))
-        log(f"AUTRE BASE {b} : accuracy {m['accuracy_all']:.4f}, F1 macro {m['f1_macro']:.4f}")
+                         extra=dict(base=b, protocol=protocol, corruption=None, severity=0))
+        log(f"{protocol.replace('_', ' ').upper()} {b} : accuracy {m['accuracy_all']:.4f}, F1 macro {m['f1_macro']:.4f}")
         results["evals"] = [e for e in results["evals"] if e["set"] != m["set"]] + [m]
         if args.corruptions != ["none"]:
             results["evals"] += run_corruptions(model, inputs, samples, b, args.run, device, cfg, log)
-    results_path.write_text(json.dumps(results, indent=2, ensure_ascii=False))
+    results_path.write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
 if __name__ == "__main__":

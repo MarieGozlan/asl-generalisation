@@ -1,6 +1,7 @@
 """Crée de fausses bases, dans le format brut de chaque base réelle, pour tester le code sans les données.
 
     python tests/make_fake_bases.py /tmp/fake_raw
+    python tests/make_fake_bases.py points /tmp/data/std /tmp/data/keypoints   # faux points clés
 
 Chaque « lettre » est un rectangle clair dont la position dépend de la lettre ;
 chaque base a son propre fond et sa propre taille d'image, pour simuler un
@@ -9,6 +10,7 @@ utilisé dans les tests).
 """
 
 import csv
+import json
 import random
 import sys
 from pathlib import Path
@@ -94,6 +96,29 @@ def main(root):
             d.mkdir(parents=True, exist_ok=True)
             for i in range(5):
                 draw(c if c in ALL else "B", 96, (90, 100, 110), rng).save(d / f"{c}_{i}.jpg")
+
+    # Synthetic ASL Alphabet : une partie entraînement et une partie test, avec une classe vide à ignorer
+    for sub, n in [("Train_Alphabet", 20), ("Test_Alphabet", 4)]:
+        for c in ALL + ["Blank"]:
+            d = root / "synthetic_asl" / sub / c
+            d.mkdir(parents=True, exist_ok=True)
+            for i in range(n):
+                draw(c if c in ALL else "A", 80, (rng.randint(0, 120), 80, 60), rng).save(d / f"{c}_{i}.png")
+
+    # ASL Letters (Roboflow) : trois parties, chacune avec ses annotations COCO (boîte autour de la main)
+    for sub, n in [("train", 3), ("valid", 3), ("test", 1)]:
+        d = root / "asl_letters" / sub
+        d.mkdir(parents=True, exist_ok=True)
+        images, annotations = [], []
+        for k, c in enumerate(ALL):
+            for i in range(n):
+                draw(c, 90, (100, 90, 80), rng).save(d / f"{c}{i}.jpg")
+                images.append(dict(id=len(images), file_name=f"{c}{i}.jpg", width=90, height=90))
+                annotations.append(dict(id=len(annotations), image_id=len(images) - 1, category_id=k + 1,
+                                        bbox=[8, 8, 74, 74]))
+        categories = [dict(id=0, name="Letters")] + [dict(id=k + 1, name=c) for k, c in enumerate(ALL)]
+        (d / "_annotations.coco.json").write_text(
+            json.dumps(dict(images=images, annotations=annotations, categories=categories)), encoding="utf-8")
     print(f"Fausses bases brutes dans {root}")
 
 
@@ -126,4 +151,7 @@ def fake_keypoints(std_root, kp_root):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    if sys.argv[1] == "points":
+        fake_keypoints(*sys.argv[2:4])
+    else:
+        main(sys.argv[1])

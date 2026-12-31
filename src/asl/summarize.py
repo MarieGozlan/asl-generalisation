@@ -44,7 +44,7 @@ def _train_label(cfg: dict) -> str:
 def load_rows(runs: Path):
     rows = []
     for path in sorted(runs.rglob("results.json")):
-        r = json.loads(path.read_text())
+        r = json.loads(path.read_text(encoding="utf-8"))
         cfg = r["config"]
         for e in r["evals"]:
             row = dict(experience=r["name"], dossier=str(path.parent), train=_train_label(cfg))
@@ -74,7 +74,7 @@ def write_csv(rows, path):
     keys = list(rows[0])
     for r in rows:
         keys += [k for k in r if k not in keys]
-    with open(path, "w", newline="") as f:
+    with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=keys)
         w.writeheader()
         w.writerows(rows)
@@ -223,7 +223,7 @@ def fig_pareto(rows, out):
 
 
 def loso(runs: Path, out: Path):
-    summaries = [json.loads(p.read_text()) | {"dossier": str(p.parent)} for p in sorted(runs.rglob("loso_summary.json"))]
+    summaries = [json.loads(p.read_text(encoding="utf-8")) | {"dossier": str(p.parent)} for p in sorted(runs.rglob("loso_summary.json"))]
     if not summaries:
         return []
     fig, ax = plt.subplots(figsize=(7, 4))

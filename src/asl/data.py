@@ -59,17 +59,33 @@ def _file_number(p: Path) -> int:
     return int(nums[-1]) if nums else -1
 
 
-def load_base(name: str, std_root: Path = STD_ROOT, max_per_class: int | None = None) -> list[Sample]:
-    """Toutes les images d'une base standardisée (data/std/<name>/<LETTRE>/...)."""
+def _files_by_letter(name: str, std_root: Path, keypoints_only: bool) -> dict[str, list[Path]]:
+    """{lettre: images} d'une base standardisée, lues dans son dossier ou, à défaut, dans le cache des points clés."""
     root = Path(std_root) / name
-    if not root.exists():
-        raise FileNotFoundError(f"Base {name!r} introuvable dans {std_root}. Préparez-la avec `python -m asl.bases`.")
+    if root.exists():
+        dirs = {normalize(d.name): d for d in sorted(root.iterdir()) if d.is_dir()}
+        return {letter: [f for f in d.iterdir() if f.suffix.lower() in IMG_EXT]
+                for letter, d in dirs.items() if letter is not None}
+    if keypoints_only:
+        from .keypoints import cache_path
+        if cache_path(name).exists():
+            files = defaultdict(list)
+            for key in np.load(cache_path(name), allow_pickle=False)["keys"]:  # <base>/<lettre>/<fichier>
+                _, letter, filename = str(key).split("/", 2)
+                files[letter].append(root / letter / filename)
+            return dict(sorted(files.items()))
+    raise FileNotFoundError(f"Base {name!r} introuvable dans {std_root}. Préparez-la avec `python -m asl.bases`.")
+
+
+def load_base(name: str, std_root: Path = STD_ROOT, max_per_class: int | None = None,
+              keypoints_only: bool = False) -> list[Sample]:
+    """Toutes les images d'une base standardisée (data/std/<name>/<LETTRE>/...).
+
+    keypoints_only=True (modèle à points clés) : si les images ne sont pas sur cette machine, la liste vient du
+    cache data/keypoints/, qui contient aussi les images sans main détectée.
+    """
     samples = []
-    for d in sorted(root.iterdir()):
-        letter = normalize(d.name) if d.is_dir() else None
-        if letter is None:
-            continue
-        files = [f for f in d.iterdir() if f.suffix.lower() in IMG_EXT]
+    for letter, files in _files_by_letter(name, std_root, keypoints_only).items():
         files.sort(key=lambda f: (f.name.split("__", 1)[0], _file_number(f), f.name))
         if max_per_class and len(files) > max_per_class:
             step = len(files) / max_per_class
@@ -77,7 +93,7 @@ def load_base(name: str, std_root: Path = STD_ROOT, max_per_class: int | None = 
         for f in files:
             samples.append(Sample(f, LETTER_TO_IDX[letter], f.name.split("__", 1)[0], name))
     if not samples:
-        raise FileNotFoundError(f"Aucune image dans {root}")
+        raise FileNotFoundError(f"Aucune image dans {Path(std_root) / name}")
     return samples
 
 

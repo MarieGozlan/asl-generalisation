@@ -35,7 +35,7 @@ def _evals_by_set(run: Path) -> dict:
     path = run / "results.json"
     if not path.exists():
         return {}
-    return {e["set"].replace("/", "__"): e for e in json.loads(path.read_text()).get("evals", [])}
+    return {e["set"].replace("/", "__"): e for e in json.loads(path.read_text(encoding="utf-8")).get("evals", [])}
 
 
 def ensemble(runs: list[Path], out: Path | None = None) -> list[dict]:
@@ -73,12 +73,12 @@ def ensemble(runs: list[Path], out: Path | None = None) -> list[dict]:
     if out is not None:
         out = Path(out)
         out.mkdir(parents=True, exist_ok=True)
-        with open(out / "ensemble.csv", "w", newline="") as f:
+        with open(out / "ensemble.csv", "w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=list(rows[0]))
             w.writeheader()
             w.writerows(rows)
         (out / "ensemble.json").write_text(json.dumps(dict(runs=[str(r) for r in runs], sets=rows),
-                                                      indent=2, ensure_ascii=False))
+                                                      indent=2, ensure_ascii=False), encoding="utf-8")
     return rows
 
 
