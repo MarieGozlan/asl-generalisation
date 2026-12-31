@@ -63,28 +63,28 @@ ConvNeXt-Tiny et des points clés enrichis obtient 80,2\,\% sur de vraies photos
 % =========================================================================================================
 \section{Introduction}
 
-La reconnaissance automatique de la langue des signes est un problème d'intérêt pratique : elle facilite la
-communication entre personnes sourdes et entendantes. Nous nous limitons à sa forme la plus simple, les
+La reconnaissance automatique de la langue des signes est un problème d'intérêt pratique : elle pourrait, à terme,
+faciliter la communication entre personnes sourdes et entendantes. Nous nous limitons à sa forme la plus simple, les
 24 lettres statiques de l'alphabet manuel ASL (J et Z, qui demandent un mouvement, sont exclues).
 
-Sur les bases publiques, ce problème paraît résolu : un réseau convolutif pré-entraîné atteint presque
-100\,\% de réussite. Mais ces bases sont très homogènes. ASL Alphabet~\cite{kaggle_aslalphabet}, la plus
-utilisée, contient 87\,000 images d'une seule personne devant un seul mur, prises en rafale : deux images
+Sur les bases publiques, ce problème paraît résolu : avec un découpage aléatoire d'ASL Alphabet, notre
+ResNet-18 pré-entraîné atteint 99,99\,\% (section~\ref{sec:chute}). Mais ces bases sont très homogènes.
+ASL Alphabet~\cite{kaggle_aslalphabet}, très utilisée, contient 87\,000 images d'une seule personne devant un seul mur, prises en rafale : deux images
 voisines sont presque identiques, et un découpage aléatoire place l'une à l'entraînement et l'autre au
 test. \textbf{Le score mesuré ainsi ne dit pas si le modèle reconnaît une main qu'il n'a jamais vue.}
 
 Notre question est donc : \emph{un modèle entraîné sur une base garde-t-il ses performances sur d'autres
 personnes et d'autres conditions de prise de vue, et quelles approches améliorent cette généralisation ?}
-Nous y répondons en quatre temps : nous mesurons la chute de performance entre la même base et des bases
-nouvelles (section~\ref{sec:chute}) ; nous évaluons des techniques de régularisation du cours et un
-changement de représentation par points clés (section~\ref{sec:techniques}) ; nous combinons image et
-points clés (section~\ref{sec:combinaison}) ; enfin, nous étendons le protocole à un entraînement
-multi-domaines (réel + synthétique) avec des architectures modernes et des points clés géométriques
-enrichis (section~\ref{sec:multidomaine}). Nos contributions sont un protocole croisé séparant clairement
+Nous mesurons d'abord la chute de performance entre la même base et des bases nouvelles
+(section~\ref{sec:chute}), puis comparons quatre familles de solutions : les techniques de régularisation
+du cours et un changement de représentation par points clés (section~\ref{sec:techniques}), leur
+combinaison (section~\ref{sec:combinaison}) et la diversification des données d'entraînement
+(section~\ref{sec:multidomaine}). Nos contributions sont un protocole croisé séparant clairement
 \og même base \fg, \og nouvelle personne \fg{} et \og autre base \fg, une cascade de détection qui fait
 passer la détection de la main de 80 à 96\,\% sur la base d'entraînement, une étude multi-graines des
-techniques de régularisation, et un modèle hybride multi-domaines (ConvNeXt-Tiny + points clés 92D)
-atteignant plus de 80\,\% sur de vraies photos hors domaine.
+techniques de régularisation, et un entraînement multi-domaines montrant qu'à architecture égale,
+diversifier les données apporte plus que régulariser, avec un modèle hybride (ConvNeXt-Tiny + points clés)
+dépassant 80\,\% sur de vraies photos jamais vues.
 
 % =========================================================================================================
 \section{État de l'art}
@@ -136,7 +136,8 @@ Toutes les bases sont ramenées aux 24 lettres statiques et à un format commun 
 
 \begin{itemize}
 \setlength\itemsep{1pt}
-\item \textbf{ASL Alphabet}~\cite{kaggle_aslalphabet} (entraînement) : une personne, un décor ; nous
+\item \textbf{ASL Alphabet}~\cite{kaggle_aslalphabet} (entraînement) : une personne et un décor d'après les
+images (la base ne le documente pas) ; nous
 utilisons 1\,000 images par lettre. Beaucoup d'images sont à contre-jour (main en silhouette).
 \item \textbf{ASL Alphabet Test}~\cite{kaggle_asltest} : 720 photos (30 par lettre), décors variés,
 souvent en extérieur. L'archive contient chaque image en double : les doublons exacts (même empreinte MD5)
