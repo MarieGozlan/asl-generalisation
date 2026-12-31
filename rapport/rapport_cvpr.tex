@@ -500,7 +500,8 @@ plus réguliers d'une personne à l'autre. Une seule graine par personne : l'éc
 variation entre personnes. Pour le cas atypique P3 (35,5\,\% en LOSO ResNet-18), on pourrait penser que cette personne signe
 de la main gauche : MediaPipe détecte pourtant 99,2\,\% de mains droites sur P3, comme sur les 9 autres personnes. Les matrices de
 confusion montrent un effondrement vers la lettre B (80 à 98\,\% des lettres R, X, P, O, G, H, U), lié au
-cadrage et à l'éclairage propres à P3. En entraînement multi-domaines (section~\ref{sec:multidomaine}),
+décor : P3 est photographiée devant un rideau à motifs, à contre-jour, alors que les autres personnes le
+sont devant un mur uni. En entraînement multi-domaines (section~\ref{sec:multidomaine}),
 ConvNeXt-Tiny atteint 78,5\,\% sur P3 sans avoir vu ASL-HG, et la dispersion sur P1--P10 tombe à
 81,2\ppm{}5,0\,\%. Les protocoles diffèrent (LOSO d'un côté, autre base d'entraînement de l'autre) : la
 comparaison est indicative. Notons que le modèle à points clés, en LOSO, obtient déjà 86,7\,\% sur P3.
@@ -638,8 +639,8 @@ combinaison avec le modèle image donne le meilleur compromis.
 
 Enfin, l'extension multi-domaines (55\,\% réel, 45\,\% synthétique) couplée à un backbone moderne
 (ConvNeXt-Tiny ou DINOv2 dégelé) et à des points clés enrichis (92D) porte la généralisation à 80,2\,\% sur
-de vraies photos hors domaine et 82,1\,\% sur les 10 signeurs d'ASL-HG, sans effondrement sur le signeur
-P3 (78,5\,\%). À architecture égale, diversifier les données d'entraînement apporte plus que les techniques
+de vraies photos hors domaine et 82,1\,\% sur les 10 personnes d'ASL-HG, sans effondrement sur la personne
+atypique P3 (78,5\,\%). À architecture égale, diversifier les données d'entraînement apporte plus que les techniques
 de régularisation.
 
 \paragraph{Limites.} En mono-base, la base d'entraînement ne montre qu'une personne, et changer de jeu modifie
