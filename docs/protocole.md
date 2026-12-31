@@ -1,168 +1,175 @@
 # Protocole expérimental
 
-> Ce document décrit le plan expérimental complet. Ce qui a effectivement été lancé en V3 (bases, configurations,
-> résultats) est résumé dans le [README](../README.md) et dans [`resultats/v3_generalisation/`](../resultats/v3_generalisation/).
+Ce document donne les détails qui ne tiennent pas dans le [rapport](../rapport/rapport_cvpr.pdf) : ce qui est mesuré,
+sur quelles images, avec quels réglages, et quelles données ont servi à faire chaque choix.
 
-Question étudiée : **un modèle qui reconnaît les 24 lettres statiques de l'alphabet ASL sur une base garde-t-il
-ses performances sur d'autres personnes, d'autres fonds, d'autres conditions de prise de vue ? Et quelles
-approches améliorent cette robustesse ?**
+**Question.** Un modèle qui reconnaît les 24 lettres statiques de l'alphabet ASL sur une base garde-t-il ses
+performances sur d'autres personnes et d'autres conditions de prise de vue ? Quelles approches améliorent cette
+généralisation ?
 
-Toutes les expériences se lancent depuis `notebooks/projet_asl_colab.ipynb` ; chaque section ci-dessous
-correspond à une section du notebook. Les résultats bruts sont dans `runs/<expérience>/results.json`, les
-tableaux et figures de synthèse dans `runs/_synthese/`.
+## 1. Bases
 
----
+`python -m asl.bases` ramène chaque base au format `data/std/<base>/<LETTRE>/<personne>__<fichier>`. On ne garde que les
+**24 lettres statiques** : J et Z (qui demandent un mouvement) et les classes propres à certaines bases (*space*, *del*,
+*nothing*, chiffres) sont écartées.
 
-## 0. Données
-
-### Bases utilisées
-
-| Base | Source | Contenu | Personnes |
+| Base | Nom dans le code | Images utilisées | Usage |
 |---|---|---|---|
-| ASL Alphabet | Kaggle `grassknoted/asl-alphabet` | 87 000 images 200×200, 29 classes | non documenté |
-| ASL Alphabet Test | Kaggle `danrasband/asl-alphabet-test` | 870 images (30 par classe) | non documenté |
-| Sign Language MNIST | Kaggle `datamunge/sign-language-mnist` | 34 627 images 28×28 en niveaux de gris, générées à partir de 1 704 photos | plusieurs, non identifiées |
-| Massey | Barczak et al., 2011 | 2 425 images | 5 |
-| Static Hand Gesture ASL | Pinto et al., 2019, IEEE DataPort | alphabet statique, 400×400 | 8 |
-| ASL-HG | Mendeley Data | 36 000 images (A–Z, 0–9) | ~10, identifiant à vérifier |
+| ASL Alphabet | `asl_alphabet` | 1 000 par lettre | entraînement, validation, test par blocs |
+| ASL Alphabet Test | `asl_alphabet_test` | 720 (30 par lettre) | test ; l'archive contient chaque image en double, une copie est retirée (MD5) |
+| ASL-HG | `asl_hg` | 12 000 (500 par lettre), 10 personnes | test ; nouvelles personnes (LOSO) |
+| Sign Language MNIST | `sign_mnist` | 7 172, partie test de la base | test, cas limite (28 × 28, niveaux de gris) |
+| Synthetic ASL Alphabet | `synthetic_asl_train`, `synthetic_asl_test` | 21 600 et 2 400 | entraînement et validation multi-domaines |
+| ASL Letters (Roboflow) | `asl_letters_valid`, `asl_letters_test` | 132 et 520 | validation et test multi-domaines, recadrées sur la main annotée (+ 15 %) |
 
-### Format commun
+Dans la partie multi-domaines, ASL-HG et Sign MNIST n'ont pas été limitées au même nombre d'images pour tous les
+modèles ; le nombre exact est dans la colonne `n` de [`protocoles.csv`](../resultats/fusion_v3/protocoles.csv).
 
-`python -m asl.bases` ramène chaque base au format `data/std/<base>/<LETTRE>/<personne>__<fichier>`.
-On ne garde que les **24 lettres statiques** : J et Z (qui demandent un mouvement), ainsi que les classes
-propres à certaines bases (*space*, *del*, *nothing*, chiffres) sont écartées, pour que toutes les bases aient
-exactement les mêmes classes.
+## 2. Trois niveaux d'évaluation
 
-> **À vérifier sur les vraies données.** Les règles de lecture des bases téléchargées à la main (lettre et
-> personne dans le nom de fichier) ont été écrites d'après leur documentation, sans les fichiers. Le rapport
-> affiché par `prepare` (images par lettre, liste des personnes) doit être cohérent avec la description de la
-> base ; sinon, `inspect` montre des noms de fichiers et `prepare --label-regex/--person-regex` permet d'adapter.
-
----
-
-## 1. Baseline et robustesse
-
-**Modèles.** ResNet-18 (11,2 M paramètres) et MobileNetV3-Large, pré-entraînés sur ImageNet. La dernière
-couche est remplacée par une couche à 24 sorties (précédée d'un dropout de 0,2) et **tout le réseau est
-ajusté** (fine-tuning complet).
-
-**Entraînement.** Entropie croisée, AdamW (décroissance des poids 10⁻⁴), taux d'apprentissage maximal 10⁻³
-avec un schéma *one-cycle*, batch de 64, images 224×224 normalisées avec les statistiques d'ImageNet,
-5 epochs au plus, arrêt anticipé après 3 epochs sans progrès en validation. On garde les poids du meilleur
-epoch **en validation** ; le test n'est utilisé qu'une fois, à la fin. Pas d'augmentation à cette étape.
-
-**Découpages** (70 / 15 / 15 %, lettre par lettre) :
-- `random` : tirage aléatoire, comme dans la plupart des notebooks Kaggle ;
-- `block` : images triées par numéro, blocs contigus (début → train, milieu → validation, fin → test) avec une
-  marge de 2 % écartée entre les blocs. Si les photos sont prises en rafale, deux images voisines quasi
-  identiques ne peuvent plus être l'une en train, l'autre en test.
-
-**Robustesse.** Le test est dégradé artificiellement, sur le modèle d'ImageNet-C (Hendrycks & Dietterich,
-2019) : flou, flou de bougé, sous-exposition, bruit, recadrage (main en partie coupée), occultation, basse
-résolution, compression JPEG ; niveaux 1, 3 et 5 (`python -m asl.analysis degradations` montre chaque
-niveau). La dégradation dépend de l'image et du niveau, pas du hasard d'exécution : tous les modèles sont
-évalués sur exactement les mêmes images dégradées.
-
-**Métriques.** Accuracy, F1 macro (chaque lettre compte autant), matrice de confusion normalisée par ligne,
-lettres les plus confondues.
-
-**À commenter.**
-1. L'écart entre `random` et `block` : que dit-il sur la base ?
-2. ResNet-18 contre MobileNetV3 : l'écart de précision justifie-t-il l'écart de coût ?
-3. Quelles dégradations font le plus mal ? Les dégradations artificielles reflètent-elles des difficultés
-   réelles (à confronter à l'étape 2) ?
-
----
-
-## 2. Généralisation
-
-Trois niveaux de difficulté croissante :
-
-| Protocole | Ce qui change entre entraînement et test | Dans les résultats |
+| Niveau | Ce qui change entre entraînement et test | Mise en œuvre |
 |---|---|---|
-| même base, découpage aléatoire ou par blocs | rien (mêmes personnes, mêmes conditions) | `meme_base_aleatoire`, `meme_base_blocs` |
-| même base, **nouvelles personnes** | la personne | `meme_base_nouvelles_personnes` |
-| **autre base** | la personne, le fond, la caméra, l'éclairage, le cadrage | `autre_base` |
+| même base | rien (même personne, même décor) | ASL Alphabet, découpage aléatoire ou par blocs |
+| nouvelle personne | la personne | ASL-HG, une personne en test à tour de rôle (LOSO) |
+| autre base | la personne, le fond, la caméra, l'éclairage, le cadrage | entraînement sur ASL Alphabet, test sur les autres bases |
 
-- **2a. D'une base à l'autre** : entraînement sur chaque base, test sur toutes les autres → matrice
-  `matrice_inter_bases_*.png`.
-- **2b. Une base mise de côté** : entraînement sur toutes les bases sauf une, test sur celle-ci. On limite à
-  1 000 images par lettre et par base pour que la plus grande base ne domine pas.
-- **2c. Une personne mise de côté** (*leave-one-subject-out*) : dans les bases où la personne est connue,
-  chaque personne passe une fois en test (une autre sert de validation) ; on rapporte moyenne et écart-type.
-  Avec si peu de personnes, un seul découpage dépendrait trop de qui tombe en test.
+**Découpage par blocs** (`--split block`). Pour chaque lettre, les images sont triées par numéro, donc par ordre de prise
+de vue, puis coupées en trois blocs contigus (70 / 15 / 15 %) séparés par 2 % d'images écartées. Avec 1 000 images par
+lettre : 16 128 images d'entraînement, 3 456 de validation et 3 456 de test. Le découpage aléatoire (`--split random`)
+sert seulement à montrer l'effet des quasi-doublons.
 
-**À commenter.** L'écart « même base → nouvelles personnes » mesure l'effet de la personne ; l'écart
-« nouvelles personnes → autre base » celui des conditions de prise de vue. Plus de diversité à
-l'entraînement (2b) réduit-il la chute ?
+**Nouvelles personnes** (`--split subject --loso`). Chacune des 10 personnes passe une fois en test ; une autre sert de
+validation, les 8 dernières d'entraînement.
 
-> Limite : changer de base change plusieurs choses à la fois (personnes, fond, résolution — Sign Language
-> MNIST est en 28×28 niveaux de gris). La chute ne s'attribue pas à une seule cause.
+**Multi-domaines** (`--manifest`). ASL Alphabet et Synthetic ASL Alphabet sont tirées à hauteur de 55 et 45 %. Le
+manifeste écarte les images communes à deux bases (MD5) et les quasi-doublons (empreinte *dHash* de 64 bits, distance de
+Hamming ≤ 4).
 
----
+## 3. Quelles données ont servi à choisir quoi
 
-## 3. Approches : image entière, recadrée, points clés
+| Choix | Fait sur |
+|---|---|
+| époque retenue, arrêt anticipé | validation : bloc de validation d'ASL Alphabet, ou personne de validation (LOSO) |
+| époque retenue, multi-domaines | moyenne des F1 macro sur 2 400 images de synthèse et 132 photos de Roboflow (validation) |
+| étapes et ordre de la cascade de détection | validation d'ASL Alphabet et partie entraînement de Sign MNIST |
+| réglages du modèle à points clés | fixés avant l'étude des hyperparamètres (section 8), qui ne les change pas |
+| règle de combinaison image + points clés (½, ½) | fixée à l'avance |
+| poids α = 0,35 de l'hybride | validation multi-domaines (les deux mêmes jeux) |
 
-MediaPipe Hand Landmarker détecte la main et renvoie 21 points (poignet et 4 articulations par doigt).
-Trois entrées sont comparées, **sur les mêmes images** (1 000 par lettre d'ASL Alphabet en entraînement,
-500 par lettre au plus pour l'évaluation) :
+Les bases de test ne servent à aucun de ces choix. Les techniques de régularisation sont comparées directement sur les
+bases de test : les conclusions portent sur ces comparaisons, pas sur un modèle « vainqueur » choisi après coup.
 
-- `image` : ResNet-18 sur l'image entière ;
-- `crop` : ResNet-18 sur l'image recadrée autour de la main (boîte des 21 points + 25 % de marge ;
-  image entière si la main n'est pas détectée) ;
-- `keypoints` : perceptron multicouche (63 → 256 → 256 → 24, BatchNorm, dropout 0,3) sur les coordonnées
-  **centrées sur le poignet et divisées par la taille de la main**. On ne supprime pas la rotation : en ASL,
-  l'orientation distingue certaines lettres (H horizontal / U vertical, P et Q pointés vers le bas).
+## 4. Réglages d'entraînement
 
-En mode points clés, une image sans main détectée compte comme une erreur (`accuracy`) ; l'accuracy sur les
-seules images détectées est aussi donnée (`accuracy_mains_detectees`), ainsi que le **taux de détection**.
-Pour la robustesse, la main est **re-détectée sur l'image dégradée** : une dégradation peut faire échouer
-la détection, ce qui fait partie du résultat.
+| | Image (entière ou recadrée) | Points clés | Multi-domaines |
+|---|---|---|---|
+| Modèle | ResNet-18 pré-entraîné (ImageNet), réseau entier ajusté | MLP 63 → 256 → 256 → 24, BatchNorm | voir [`runs_v3_fusion.sh`](../scripts/runs_v3_fusion.sh) |
+| Optimiseur | AdamW, décroissance des poids 10⁻⁴ | idem | idem |
+| Taux d'apprentissage | *one-cycle*, maximum 10⁻³ | *one-cycle*, maximum 3·10⁻³ | deux phases : 10⁻³ puis 10⁻⁴ (DINOv2 : 5·10⁻⁴ puis 5·10⁻⁵) |
+| Taille des lots | 64 | 256 | 64 |
+| Époques, arrêt anticipé | 5 (8 avec augmentation ou label smoothing), patience 3 | 80, patience 15 | 8 (2 + 6), patience 3 |
+| Dropout | 0,2 | 0,2 (0,3 pour les points enrichis) | 0,2 |
+| Label smoothing | 0 (0,1 en variante) | 0 | 0,05 avec les deux phases, 0 sinon |
+| Entrée | complétée en carré, 224 × 224, normalisation ImageNet | 21 points centrés sur le poignet, divisés par la taille de la main | comme les images |
 
-**À commenter.** Les points clés généralisent-ils mieux d'une base à l'autre ? À quel prix (images où la
-main n'est pas détectée, lettres proches comme M/N ou A/E/S/T, que le squelette distingue mal) ?
+**Augmentations** (tirées à nouveau à chaque époque) :
+- *légère* : recadrage aléatoire (80 à 100 % de la surface), rotation de ± 15° ;
+- *forte* : en plus, luminosité et contraste (facteur de 0,5 à 1,5), saturation (0,6 à 1,4), teinte (± 0,05), niveaux de
+  gris (15 % des images), flou gaussien (30 %, σ de 0,1 à 3) et effacement d'un rectangle (30 %, 2 à 15 % de la surface) ;
+- *points clés* : rotation de ± 0,25 rad, échelle de 0,9 à 1,1, bruit gaussien d'écart-type 0,02.
 
----
+Pas de retournement horizontal dans la première partie : il changerait une main droite en main gauche. La partie
+multi-domaines l'utilise, avec un contrôle sans retournement.
 
-## 4. Augmentation, régularisation, hyperparamètres
+## 5. Cascade de détection
 
-Même cadre que `e3_image`, en ne changeant **qu'un réglage à la fois** :
-- augmentation `light` (recadrage aléatoire, rotation ±15°) et `strong` (+ couleurs, niveaux de gris, flou,
-  effacement aléatoire). Jamais de retournement horizontal : il changerait une main droite en main gauche ;
-- *transfer learning* (seule la dernière couche entraînée, `--freeze`) contre fine-tuning complet ;
-- dropout 0,5 ; *label smoothing* 0,1 ; taux d'apprentissage 3·10⁻⁴ et 3·10⁻³ ; 10 epochs.
+MediaPipe est relancé jusqu'au premier succès, dans cet ordre ([`keypoints.py`](../src/asl/keypoints.py)) :
 
-Puis la meilleure combinaison, entraînée sur plusieurs bases (comparable à 2b).
+| Étape | Correction gamma | Marge ajoutée | Seuil de confiance |
+|---|---|---|---|
+| 1 | aucune | 0 | 0,3 |
+| 2 | adaptée à l'image | 0 | 0,3 |
+| 3 | 0,4 | 0 | 0,3 |
+| 4 | aucune | 75 % | 0,3 |
+| 5 | 0,4 | 50 % | 0,1 |
+| 6 | aucune | 50 % | 0,1 |
+| 7 | 0,4 | 0 | 0,1 |
+| 8 | adaptée à l'image | 0 | 0,1 |
 
-**À commenter.** Quels réglages améliorent la généralisation (autres bases) et pas seulement le score sur la
-même base ? L'augmentation `strong` aide-t-elle contre les dégradations qu'elle imite (flou, couleurs) et
-contre celles qu'elle n'imite pas (occultation, basse résolution) ?
+Le détecteur « simple » s'arrête à l'étape 1. La partie multi-domaines l'utilise.
 
----
+## 6. Robustesse
 
-## 5. Analyse
+Huit dégradations, sur le modèle d'ImageNet-C (Hendrycks et Dietterich, 2019), à cinq niveaux
+([`corruptions.py`](../src/asl/corruptions.py)). La dégradation dépend de l'image et du niveau, pas du hasard
+d'exécution : tous les modèles voient exactement les mêmes images dégradées. En mode points clés, la main est
+**re-détectée** sur l'image dégradée.
 
-- `python -m asl.summarize` : tableaux et figures de synthèse ;
-- `python -m asl.analysis erreurs` : galerie d'images mal classées ;
-- `python -m asl.analysis chute` : rappel par lettre, même base contre autre base ;
-- `python -m asl.analysis comparer` : plusieurs expériences lettre par lettre sur le même jeu.
+| Dégradation | Niveau 1 | Niveau 3 | Niveau 5 |
+|---|---|---|---|
+| Flou gaussien (rayon, image de 200 pixels) | 0,6 | 2 | 4,5 |
+| Flou de bougé (longueur en pixels, image de 200 pixels) | 3 | 10 | 22 |
+| Sous-exposition (luminosité restante) | 60 % | 32 % | 14 % |
+| Bruit gaussien (écart-type, sur 255) | 10 | 28 | 59 |
+| Recadrage (part de chaque côté conservée) | 90 % | 70 % | 50 % |
+| Occultation (surface masquée) | 5 % | 18 % | 38 % |
+| Basse résolution (plus grand côté) | 64 px | 32 px | 16 px |
+| Compression JPEG (qualité) | 30 | 12 | 5 |
 
-**Plus tard** : une base de test faite avec nos propres mains, dont des photos volontairement difficiles
-(floues, sombres, fonds chargés). Rangez les photos dans un dossier par lettre, nommez-les
-`<prénom>_<condition>_<numéro>.jpg`, puis :
+- Une seule base d'entraînement : 480 images d'ASL-HG, niveau 3.
+- Multi-domaines : 520 photos de Roboflow, niveaux 1, 3 et 5.
 
-```
-python -m asl.bases prepare nos_photos --raw <dossier> --person-regex "^(?P<person>[a-z]+)_"
-python -m asl.evaluate --run runs/<expérience> --bases nos_photos
-```
+## 7. Mesures
 
----
+- **Accuracy** et **F1 macro** sur toutes les images de test. En mode points clés, une image sans main détectée compte
+  comme une erreur ; l'accuracy sur les seules images détectées est aussi enregistrée.
+- Comparaisons principales : **3 graines** (initialisation, ordre des exemples), moyenne et écart-type. Le jeu de test
+  par blocs est le même pour toutes les graines.
+- Une seule graine : augmentation légère, Mixup, CutMix, référence à 8 époques, LOSO et partie multi-domaines. Une
+  différence de moins de 3 points n'y est pas significative.
+- Combinaisons ([`combine.py`](../src/asl/combine.py)) : les deux modèles sont comparés sur les mêmes images, avec le
+  nombre de photos gagnées et perdues et la valeur p du test exact de McNemar.
+- Latence : médiane sur 100 passages d'une image, sans compter MediaPipe.
 
-## Limites à mentionner
+## 8. Hyperparamètres du modèle à points clés
 
-- Peu de personnes différentes dans la plupart des bases, et nombre de personnes non documenté pour la plus
-  grande (ASL Alphabet) ;
-- seulement l'alphabet statique (24 lettres), pas de mots ni de mouvement ;
-- les dégradations artificielles ne remplacent pas de vraies photos difficiles ;
-- un seul tirage aléatoire par configuration (sauf LOSO) : les petits écarts entre configurations ne sont pas
-  forcément significatifs.
+[`etude_mlp.py`](../scripts/etude_mlp.py) change un seul réglage à la fois autour de la référence (en gras), avec
+3 graines par configuration : 28 configurations, 84 entraînements, à partir des seuls points clés (ni images ni GPU).
+Les trois réglages qui gagnent le plus sur une base jamais vue sont ensuite réentraînés, avec la référence, sur 10
+nouvelles graines (40 entraînements) : choisis parmi 27, ils pourraient devoir leur avance au hasard.
+
+| Réglage | Valeurs |
+|---|---|
+| Taux d'apprentissage maximal | 3·10⁻⁴, 10⁻³, **3·10⁻³**, 10⁻², 3·10⁻² |
+| Taille des lots | 32, 64, **256**, 1 024 |
+| Neurones par couche cachée | 32, 64, **256**, 1 024 |
+| Couches cachées | 0 (classifieur linéaire), 1, **2**, 4 |
+| Dropout | 0, **0,2**, 0,5 |
+| Décroissance des poids (*weight decay*) | 0, **10⁻⁴**, 10⁻², 1 |
+| Label smoothing | **0**, 0,1, 0,2 |
+| Évolution du taux d'apprentissage | ***one-cycle***, constante, demi-cosinus, par paliers, cyclique |
+| BatchNorm | **avec**, sans |
+| Augmentation des points | **sans**, avec |
+| Arrêt anticipé | **après 15 époques sans progrès**, sans (80 époques) |
+
+- Chaque configuration est comparée à la référence par un test de Dunnett, qui tient compte du nombre de comparaisons.
+- La corrélation de rang de Spearman entre la validation et chaque jeu de test dit si la validation, faite sur la
+  base d'entraînement, classe les réglages dans le même ordre que les bases jamais vues.
+
+## 9. Où sont les expériences
+
+| Section du rapport | Script | Résultats |
+|---|---|---|
+| 4.1 à 4.3, une seule base d'entraînement | [`runs_v3_local.sh`](../scripts/runs_v3_local.sh) puis [`synthese_v3.py`](../scripts/synthese_v3.py) | [`v3_generalisation/`](../resultats/v3_generalisation/) |
+| 4.1 et 4.2, étude préliminaire (découpage aléatoire, hyperparamètres du modèle image) | [notebook Colab](../notebooks/projet_asl_colab.ipynb), sections 1 à 4 | [`v1/`](../resultats/v1/) et [`fusion_v2/`](../resultats/fusion_v2/) |
+| 4.2, hyperparamètres du modèle à points clés | [`etude_mlp.py`](../scripts/etude_mlp.py) | [`etude_mlp/`](../resultats/etude_mlp/) |
+| 4.4, multi-domaines | [`runs_v3_fusion.sh`](../scripts/runs_v3_fusion.sh) | [`fusion_v3/`](../resultats/fusion_v3/) |
+
+## 10. Limites
+
+- Une seule personne dans la base d'entraînement de la première partie ; dans ASL Alphabet Test, Sign MNIST et
+  Roboflow, les personnes ne sont pas identifiées.
+- Changer de base change plusieurs facteurs à la fois (personne, fond, résolution) : la chute ne s'attribue pas à une
+  seule cause.
+- Les dégradations artificielles ne remplacent pas de vraies photos difficiles.
+- L'alphabet statique seulement : ni J, ni Z, ni mots.

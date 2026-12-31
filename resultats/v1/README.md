@@ -1,9 +1,8 @@
 # Résultats — premier lancement complet (29/11/2026)
 
-Expériences lancées sur Google Colab (GPU T4) avec `notebooks/projet_asl_colab.ipynb`, dont toutes les sorties
-sont enregistrées dans le notebook. Bases utilisées : **ASL Alphabet** (entraînement), **ASL Alphabet Test** et
-**Sign Language MNIST** (évaluation). Massey, IEEE et ASL-HG ne sont pas encore ajoutées : pas encore de
-découpage par personne.
+Expériences lancées sur Google Colab (GPU T4) avec `notebooks/projet_asl_colab.ipynb`. Bases utilisées :
+**ASL Alphabet** (entraînement), **ASL Alphabet Test** et **Sign Language MNIST** (évaluation). ASL-HG n'était pas
+encore utilisée : pas de découpage par personne dans cette version.
 
 Accuracy sur 24 lettres (hasard : environ 4 %). En mode points clés, une image où MediaPipe ne détecte pas la
 main compte comme une erreur.
