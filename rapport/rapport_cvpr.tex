@@ -262,7 +262,7 @@ p^{\mathrm{img}}(x) & \text{sinon,} \end{cases}
 \end{equation}
 et la lettre prédite est $\hat{y} = \arg\max_k p_k(x)$.
 
-\subsection{Extension multi-domaines}
+\subsection{Diversification des données : extension multi-domaines}
 \label{sec:methode-multidomaine}
 
 Pour lever les limites d'un entraînement mono-base, nous construisons aussi un pipeline multi-domaines réunissant
@@ -276,8 +276,8 @@ $\text{Score}_{50/50} = \tfrac{1}{2}(\text{F1}_{\text{synth}} + \text{F1}_{\text
 englobante $+15\,\%$), puis évalués en une passe sur trois domaines jamais vus : Roboflow Test (520 vraies
 photos), ASL-HG complet (23\,553 images uniques ; 11\,786 alignées avec le cache MediaPipe pour les modèles
 squelettiques) et Sign MNIST (7\,172 images ; 2\,492 pour les modèles squelettiques). Les entraînements
-sont menés sur GPU T4 en précision mixte \texttt{fp16} (1 graine) avec augmentation forte et
-fine-tuning en deux phases (2 époques tête seule, 6 époques dégel complet).
+sont menés sur GPU T4 en précision mixte \texttt{fp16} (1 graine) avec augmentation forte,
+retournement horizontal et fine-tuning en deux phases (2 époques tête seule, 6 époques dégel complet).
 
 \paragraph{Points clés enrichis (92D) et fusion tardive calibrée.}
 Aux 63 coordonnées normalisées de la section~\ref{sec:pointscles}, nous ajoutons 29 descripteurs géométriques invariants à
@@ -537,9 +537,11 @@ ses 3 graines (moyenne des probabilités), ce qui explique des scores légèreme
 tableau~\ref{tab:principal}. Prendre pour modèle image celui à label smoothing, pourtant le meilleur seul
 sur les vraies photos, ne change presque rien sur ASL Alphabet Test (89,3\,\%) et fait perdre 20 points sur
 Sign MNIST : dans la combinaison, le modèle image compte surtout là où les points clés échouent (main non
-détectée), et c'est l'augmentation forte qui le rend bon dans ces cas-là.
+détectée), et c'est l'augmentation forte qui le rend bon dans ces cas-là. Une règle plus simple, qui prend les points
+clés seuls dès que la main est détectée, fait un peu mieux sur ASL Alphabet Test (90,0\,\%) mais nettement
+moins bien sur le test par blocs (90,5\,\%) et Sign MNIST (32,9\,\%) : la moyenne est plus régulière.
 
-\subsection{Passage à l'échelle multi-domaines, architectures modernes et hybride 92D}
+\subsection{Diversification des données : multi-domaines, architectures modernes et hybride}
 \label{sec:multidomaine}
 
 Les modèles de la section~\ref{sec:methode-multidomaine} sont évalués sur trois domaines jamais vus
