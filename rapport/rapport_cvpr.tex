@@ -90,19 +90,19 @@ dépassant 80\,\% sur de vraies photos jamais vues.
 \section{État de l'art}
 
 \paragraph{Reconnaissance de la langue des signes.}
-\citet{koller2020survey} recense les travaux de reconnaissance de la langue des signes et souligne que
-beaucoup de résultats sont obtenus sur des bases où les mêmes personnes apparaissent à l'entraînement et au
-test (protocole \og signer-dependent \fg), ce qui surestime les performances réelles. C'est ce biais que
-nous mesurons pour l'alphabet statique.
+\citet{koller2020survey} recense environ 300 travaux de reconnaissance de la langue des signes et relève
+pour chacun le nombre de signeurs : beaucoup n'en utilisent qu'un seul ou quelques-uns. Quand les mêmes
+personnes apparaissent à l'entraînement et au test, le score ne dit pas si le modèle reconnaît une personne
+nouvelle : c'est ce biais que nous mesurons pour l'alphabet statique.
 
 \paragraph{Résultats publiés sur des bases proches.}
 Le travail le plus proche du nôtre est celui de \citet{gangal2024cs231n}, qui combinent, comme nous, l'image
 et les points de la main détectés par MediaPipe dans un réseau à deux entrées, et rapportent 96,42\,\% de
-réussite en test sur l'alphabet ASL (24 lettres). Leur découpage est toutefois aléatoire (70/15/15) parmi
-les images des mêmes personnes : c'est exactement la situation dont nous montrons qu'elle surestime le
+réussite en test sur l'alphabet ASL (24 lettres). Leur évaluation repose toutefois sur un simple découpage
+70/15/15, sans séparer les personnes entre entraînement et test : c'est exactement la situation dont nous montrons qu'elle surestime le
 score. Avec un découpage aléatoire d'ASL Alphabet, nous obtenons nous aussi 99,99\,\%
-(section~\ref{sec:chute}). L'article qui présente ASL-HG~\cite{pranto2026aslhg} décrit la base mais ne donne
-pas de score de référence ; à notre connaissance, aucun résultat publié ne porte sur le protocole croisé
+(section~\ref{sec:chute}). L'article qui présente ASL-HG~\cite{pranto2026aslhg} décrit la base (collecte, personnes,
+conditions de prise de vue) ; à notre connaissance, aucun résultat publié ne porte sur le protocole croisé
 que nous utilisons (entraînement sur ASL Alphabet, test sur les autres bases).
 
 \paragraph{Réseaux pré-entraînés et points clés.}
@@ -143,7 +143,7 @@ utilisons 1\,000 images par lettre. Beaucoup d'images sont à contre-jour (main 
 souvent en extérieur. L'archive contient chaque image en double : les doublons exacts (même empreinte MD5)
 sont retirés.
 \item \textbf{ASL-HG}~\cite{pranto2026aslhg} : 10 personnes identifiées (P1 à P10), photos prises au
-smartphone, le plus souvent devant un mur clair ; nous utilisons les images brutes, 500 par lettre
+smartphone, en intérieur et en extérieur ; nous utilisons les images brutes, 500 par lettre
 (12\,000 images).
 \item \textbf{Sign Language MNIST}~\cite{kaggle_signmnist} : 7\,172 images de test de 28$\times$28 pixels en
 niveaux de gris, main recadrée au plus près. Très éloignée des autres bases, elle sert de \emph{cas limite}.
