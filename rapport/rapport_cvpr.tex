@@ -233,7 +233,8 @@ progrès). En variante \emph{augmentée}, les points subissent une rotation dans
 (environ $\pm 14^\circ$), un changement d'échelle dans $[0{,}9\,;\,1{,}1]$ et un bruit gaussien d'écart-type
 0,02.
 
-\paragraph{Cascade de détection.} Avec ses réglages par défaut, MediaPipe ne trouve la main que dans
+\paragraph{Cascade de détection.} Les images de moins de 192 pixels de côté sont d'abord agrandies,
+MediaPipe détectant mal les mains dans de très petites images. Avec ses réglages par défaut, MediaPipe ne trouve la main que dans
 80,2\,\% des images d'ASL Alphabet (mains à contre-jour) et 4,9\,\% de Sign MNIST (main qui remplit
 l'image). Nous proposons une cascade : si la main n'est pas trouvée, la détection est relancée sur des
 versions modifiées de l'image, dans un ordre fixe, jusqu'au premier succès. Les modifications sont une
@@ -242,9 +243,10 @@ centile de luminosité $q_{20}$ à 0,5 :
 \begin{equation}
 \gamma = \min\!\left(1,\ \max\!\left(0{,}1,\ \frac{\log 0{,}5}{\log q_{20}}\right)\right),
 \end{equation}
-l'ajout d'une marge autour de l'image (la main ne touche plus les bords), et un seuil de confiance abaissé
+l'ajout d'une marge de 50 à 75\,\% de la taille de l'image autour d'elle (la main ne touche plus les
+bords), et un seuil de confiance abaissé
 de 0,3 à 0,1. Les coordonnées sont ensuite ramenées dans le repère de l'image d'origine. L'ordre des huit
-étapes a été choisi sur des données de \emph{sélection} (validation d'ASL Alphabet, partie entraînement de
+essais (image d'origine comprise) a été choisi sur des données de \emph{sélection} (validation d'ASL Alphabet, partie entraînement de
 Sign MNIST) en mesurant, pour chaque étape, le taux de détection et la justesse des points obtenus, puis
 évalué une seule fois sur les bases de test. Le retournement de l'image et le seuil bas appliqué à l'image
 brute, qui produisaient surtout des points faux, ont été écartés.
@@ -280,7 +282,8 @@ fine-tuning en deux phases (2 époques tête seule, 6 époques dégel complet).
 \paragraph{Points clés enrichis (92D) et fusion tardive calibrée.}
 Aux 63 coordonnées normalisées de la section~\ref{sec:pointscles}, nous ajoutons 29 descripteurs géométriques invariants à
 l'échelle et à la rotation 3D : 15 angles de flexion inter-phalanges, 4 angles d'écartement entre doigts et
-10 distances entre extrémités, complétés par une normalisation de symétrie main gauche $\to$ droite. Le
+10 distances entre extrémités, complétés par une normalisation de symétrie main gauche $\to$ droite ; les 63 coordonnées, qui conservent l'orientation,
+restent présentes. Le
 classifieur hybride combine ensuite \texttt{ConvNeXt-Tiny} et ce MLP 92D selon
 $p(x) = (1-\alpha)\,p^{\mathrm{cnn}}(x) + \alpha\,p^{\mathrm{kp}}(x)$ si MediaPipe détecte la main, et
 bascule sur $p^{\mathrm{cnn}}(x)$ sinon ; le poids optimal $\alpha = 0{,}35$ est calibré sur la validation
@@ -430,8 +433,8 @@ la dernière couche est nettement insuffisant : les caractéristiques d'ImageNet
 distinguer des configurations de doigts. MobileNetV3~\cite{howard2019mobilenetv3}, plus léger, fait moins
 bien que ResNet-18 avec la même augmentation. Le score de validation, mesuré sur ASL Alphabet, ne prédit
 donc pas la généralisation. Nous n'avons pas mené de recherche systématique des hyperparamètres (par grille
-ou aléatoire), faute de temps et pour nous concentrer sur les autres approches ; pour être utile, elle
-demanderait de valider sur une autre base, comme le fait la partie multi-domaines avec Roboflow.
+ou aléatoire), faute de temps et pour nous concentrer sur les autres approches ; pour être utile et éviter
+d'ajuster les réglages à la base d'entraînement, elle demanderait de valider sur une autre base, comme le fait la partie multi-domaines avec Roboflow.
 
 \begin{table}[t]
 \centering
