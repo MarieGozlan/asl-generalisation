@@ -275,7 +275,8 @@ $\text{Score}_{50/50} = \tfrac{1}{2}(\text{F1}_{\text{synth}} + \text{F1}_{\text
 2\,400 images synthétiques et 132 vraies photos issues de Roboflow~\cite{roboflow_asl_letters} (boîte
 englobante $+15\,\%$), puis évalués en une passe sur trois domaines jamais vus : Roboflow Test (520 vraies
 photos), ASL-HG complet (23\,553 images uniques ; 11\,786 alignées avec le cache MediaPipe pour les modèles
-squelettiques) et Sign MNIST (7\,172 images ; 2\,492 pour les modèles squelettiques). Les entraînements
+squelettiques) et Sign MNIST (34\,627 images, entraînement et test réunis, pour les CNN classiques ; les 7\,172 images
+de test pour DINOv2 et ConvNeXt ; 2\,492 pour les modèles squelettiques). Les entraînements
 sont menés sur GPU T4 en précision mixte \texttt{fp16} (1 graine) avec augmentation forte,
 retournement horizontal et fine-tuning en deux phases (2 époques tête seule, 6 époques dégel complet).
 
@@ -534,11 +535,11 @@ Comb., image forte + LS & 97,6 & 88,8 & \textbf{70,4} & 37,3 \\
 
 Les deux modèles se complètent (tableau~\ref{tab:combinaison}) : le modèle image prend le relais quand la
 main n'est pas détectée (test par blocs, Sign MNIST), les points clés portent le résultat sur les vraies
-photos. La combinaison n'est jamais à plus de 3,1 points du meilleur des deux modèles, et la dépasse sur le
+photos. La combinaison n'est jamais à plus de 3,1 points du meilleur des deux modèles, et le dépasse sur le
 test par blocs : c'est le meilleur compromis sur l'ensemble des bases. Ici, chaque modèle est l'ensemble de
 ses 3 graines (moyenne des probabilités), ce qui explique des scores légèrement supérieurs à ceux du
 tableau~\ref{tab:principal}. Prendre pour modèle image celui à label smoothing, pourtant le meilleur seul
-sur les vraies photos, ne change presque rien sur ASL Alphabet Test (89,3\,\%) et fait perdre 20 points sur
+sur les vraies photos, ne gagne que 2,4 points sur ASL Alphabet Test (89,3 contre 86,9\,\%) et fait perdre 20 points sur
 Sign MNIST : dans la combinaison, le modèle image compte surtout là où les points clés échouent (main non
 détectée), et c'est l'augmentation forte qui le rend bon dans ces cas-là. Une règle plus simple, qui prend les points
 clés seuls dès que la main est détectée, fait un peu mieux sur ASL Alphabet Test (90,0\,\%) mais nettement
@@ -559,13 +560,15 @@ sens de notre choix de ne pas retourner les images.
 \caption{Benchmark multi-domaines (mix 55\,\% réel / 45\,\% synthétique, augmentation forte, 1 graine).
 Accuracy (\%) sur trois domaines jamais vus, robustesse moyenne sur 24 tests de corruptions sur Roboflow
 (8 dégradations $\times$ niveaux 1, 3, 5) et latence médiane (\emph{batch size} 1). Les latences ne comptent pas la détection MediaPipe, nécessaire au MLP 92D et
-à l'hybride. Ces deux modèles sont évalués sur ASL-HG et Sign MNIST sur des sous-ensembles (11\,786 et
-2\,492 images, celles dont les points clés sont en cache), les autres sur les bases complètes (23\,553 et
-7\,172) : sur ces deux colonnes, la comparaison n'est qu'indicative. Sur Roboflow, tous les modèles voient
+à l'hybride. Les modèles ne voient pas tous les mêmes images d'ASL-HG et de Sign MNIST : ASL-HG
+complète (23\,553) sauf pour le MLP 92D et l'hybride (11\,786, images dont les points clés sont en cache) ;
+pour Sign MNIST, 34\,627 images (entraînement et test) pour les CNN de la première partie du tableau,
+7\,172 (test) pour DINOv2 et ConvNeXt, 2\,492 pour le MLP 92D et l'hybride. Sur ces deux colonnes, la
+comparaison n'est qu'indicative. Sur Roboflow, tous les modèles voient
 les mêmes 520 images.}
 \label{tab:multidomaine}
 \small
-\setlength{\tabcolsep}{3.5pt}
+\setlength{\tabcolsep}{3pt}
 \begin{tabular}{llccccc}
 \toprule
 Modèle & Stratégie & Roboflow (520) & ASL-HG & Sign MNIST & Rob. 24 & Latence GPU / CPU \\
@@ -579,7 +582,7 @@ EfficientNet-B0 (4,0\,M) & Mix 55/45, 2 phases & 59,2 & 73,1 & 50,6 & -- & 15,0 
 DINOv2 ViT-S/14 (tête MLP) & Backbone gelé & 26,9 & 33,4 & 31,8 & -- & 12,3 / 145,6\,ms \\
 KeypointMLP 92D (angles+sym.) & Mix 55/45 (sans cascade) & 64,2 & 79,3 & 1,3 & -- & -- / \textbf{0,12\,ms} \\
 DINOv2 ViT-S/14 (21,6\,M) & Mix 55/45, 2 phases & 72,3 & 78,1 & \textbf{58,2} & 64,8 & 9,4 / 151,5\,ms \\
-ConvNeXt-Tiny (27,8\,M) & Mix 55/45, 2 phases & 75,8 & 81,2 & 55,3 & 68,0 & 9,1 / 138,3\,ms \\
+ConvNeXt-Tiny (27,8\,M) & Mix 55/45, 2 phases & 75,8 & 81,2 & 55,3 & 67,9 & 9,1 / 138,3\,ms \\
 \textbf{Hybride ConvNeXt + KP 92D} & $\alpha=0{,}35$ + repli CNN & \textbf{80,2} & \textbf{82,1} & 55,6 & \textbf{69,5} & 9,6 / 138,5\,ms \\
 \bottomrule
 \end{tabular}
@@ -591,9 +594,10 @@ synthétiques fait gagner +8,8 points à EfficientNet-B0 sur Roboflow (50,4 $\to
 sur ASL-HG (62,8 $\to$ 73,1\,\%), tandis qu'un CNN entraîné \emph{from scratch} reste bloqué à 26,0\,\%.
 Deuxièmement, le \emph{probing} linéaire/MLP sur DINOv2 gelé échoue (26,9\,\% sur Roboflow) : ses
 représentations auto-supervisées ne suffisent pas sans adaptation fine à la géométrie des doigts. Dès le
-dégel en phase~2, DINOv2 bondit à 72,3\,\% sur Roboflow et domine le cas limite Sign MNIST (58,2\,\%).
-ConvNeXt-Tiny prend l'avantage sur les vraies photos (75,8\,\% sur Roboflow, 81,2\,\% sur ASL-HG) grâce à
-ses biais inductifs locaux, pour seulement 9,1\,ms par image sur GPU.
+dégel en phase~2, DINOv2 bondit à 72,3\,\% sur Roboflow et obtient le meilleur score sur le cas limite Sign MNIST (58,2\,\% sur
+ses 7\,172 images de test).
+Troisièmement, ConvNeXt-Tiny prend l'avantage sur les vraies photos (75,8\,\% sur Roboflow, 81,2\,\% sur
+ASL-HG), sans doute grâce à ses biais inductifs locaux, pour seulement 9,1\,ms par image sur GPU.
 
 \paragraph{Lien avec la partie mono-base.} Le ResNet-18 entraîné sur le mélange est la même architecture
 qu'aux sections précédentes : sur ASL-HG, il atteint 70,7\,\%, contre au mieux 59,5\,\% pour un ResNet-18
@@ -608,7 +612,7 @@ de~\citet{gulrajani2021domaingen}.
 Avec 0,12\,ms sur CPU, le MLP sur points clés 92D surpasse EfficientNet-B0 sur Roboflow (64,2\,\%, 89,6\,\%
 de détection) et ASL-HG (79,3\,\%), mais décroche sur Sign MNIST (4,9\,\% de détection sans la cascade de
 la section~\ref{sec:pointscles}). Sa fusion tardive avec ConvNeXt-Tiny franchit \textbf{80,2\,\%} sur Roboflow (F1 macro
-79,8\,\%, soit +21 points par rapport au meilleur modèle EfficientNet-B0), \textbf{82,1\,\%} sur ASL-HG (F1
+79,8\,\%, soit +21 points par rapport à EfficientNet-B0 entraîné sur le même mélange), \textbf{82,1\,\%} sur ASL-HG (F1
 81,3\,\%) et domine également la robustesse moyenne sur 24 corruptions (\textbf{69,5\,\%}), le repli
 automatique sur ConvNeXt absorbant les décrochages de MediaPipe sous bruit ou obscurité extrêmes. Sur le
 front de Pareto (figure~\ref{fig:pareto}), l'hybride et ConvNeXt-Tiny occupent l'optimum haute précision sur
@@ -638,23 +642,25 @@ une cascade de détection, généralisent bien mieux d'une base à l'autre et d'
 combinaison avec le modèle image donne le meilleur compromis.
 
 Enfin, l'extension multi-domaines (55\,\% réel, 45\,\% synthétique) couplée à un backbone moderne
-(ConvNeXt-Tiny ou DINOv2 dégelé) et à des points clés enrichis (92D) porte la généralisation à 80,2\,\% sur
+(ConvNeXt-Tiny) et à des points clés enrichis (92D) porte la généralisation à 80,2\,\% sur
 de vraies photos hors domaine et 82,1\,\% sur les 10 personnes d'ASL-HG, sans effondrement sur la personne
-atypique P3 (78,5\,\%). À architecture égale, diversifier les données d'entraînement apporte plus que les techniques
-de régularisation.
+atypique P3 (78,5\,\%). À architecture égale (ResNet-18), diversifier les données d'entraînement apporte plus que les techniques
+de régularisation : 70,7\,\% sur ASL-HG contre 59,5\,\% au mieux, à protocole proche mais non identique.
 
 \paragraph{Limites.} En mono-base, la base d'entraînement ne montre qu'une personne, et changer de jeu modifie
 plusieurs facteurs simultanément (personne, fond, résolution), sans qu'on puisse les séparer ; Mixup, CutMix
 et les hyperparamètres n'ont été testés qu'avec une graine, un par un, sans toucher à la taille des lots
 ni à la décroissance des poids. La combinaison, la cascade et l'hybride
-dépendent d'un détecteur externe, MediaPipe. En multi-domaines, la validation réelle Roboflow reste petite (132 images), les runs lourds
-(DINOv2, ConvNeXt) n'ont été lancés qu'avec une graine faute de budget GPU, et les points clés 92D ont été
-évalués sans la cascade de détection. Enfin, les lettres dynamiques (J, Z) restent hors périmètre et les
+dépendent d'un détecteur externe, MediaPipe. En multi-domaines, la validation réelle Roboflow reste petite (132 images), les entraînements
+n'ont été lancés qu'avec une graine faute de budget GPU, les points clés 92D ont été évalués sans la cascade
+de détection, et les modèles ne sont pas tous évalués sur les mêmes images d'ASL-HG et de Sign MNIST. La
+sélection des modèles et le réglage de $\alpha$ sur la validation Roboflow, du même domaine que Roboflow
+Test, avantagent aussi un peu ces modèles sur cette base. Enfin, les lettres dynamiques (J, Z) restent hors périmètre et les
 confusions persistent entre poings fermés (A, E, M, N, S, T).
 
 \paragraph{Perspectives.} Mener une recherche des hyperparamètres par grille ou aléatoire, validée sur
 une autre base que celle d'entraînement ; améliorer la détection sur les images très recadrées (Sign MNIST) ; réunir dans un seul pipeline la cascade de détection MediaPipe et les descripteurs
-92D (avec entraînement multi-domaines sur 3 graines) ; évaluer une perte métrique (ArcFace) sur le cluster
+92D (avec entraînement multi-domaines sur 3 graines) ; évaluer une perte métrique (ArcFace~\cite{deng2019arcface}) sur le groupe
 des poings fermés ; exporter un modèle léger en ONNX/INT8 pour CPU ; et valider le système sur une base de
 test maison filmée avec nos propres mains (gauche et droite).
 
