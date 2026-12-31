@@ -1,0 +1,5 @@
+jeu,n_reglages,spearman,p
+Test par blocs,28,0.484,0.0091
+ASL Alphabet Test,28,0.445,0.0176
+ASL-HG,28,0.237,0.224
+Sign MNIST,28,0.337,0.0793

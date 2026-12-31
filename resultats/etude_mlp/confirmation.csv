@@ -1,0 +1,5 @@
+reglage,valeur,options,n_graines,validation_moyenne,validation_ecart_type,validation_p,blocs_moyenne,blocs_ecart_type,blocs_p,aat_moyenne,aat_ecart_type,aat_p,asl_hg_moyenne,asl_hg_ecart_type,asl_hg_p,mnist_moyenne,mnist_ecart_type,mnist_p
+Référence,,,10,91.26,0.38,,69.56,0.62,,89.6,1.24,,70.61,1.43,,15.04,0.46,
+Augmentation des points,avec,--augment light,10,91.22,0.29,0.985,69.58,0.2,0.999,90.42,0.92,0.262,73.86,1.87,0.000688,15.16,0.72,0.93
+Label smoothing,"0,1",--label-smoothing 0.1,10,91.29,0.29,0.991,70.05,0.43,0.0533,89.87,1.29,0.903,73.8,2.05,0.000856,15.49,0.43,0.183
+BatchNorm,sans,--no-mlp-batchnorm,10,90.51,0.26,1.13e-05,69.65,0.48,0.943,91.17,1.03,0.0102,72.48,1.72,0.0629,15.57,0.54,0.0938

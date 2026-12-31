@@ -1,0 +1,125 @@
+reglage,valeur,options,graine,validation,blocs,aat,asl_hg,mnist
+Référence,,,0,91.2,69.44,87.5,68.98,16.33
+Référence,,,1,91.11,69.1,88.89,69.74,16.55
+Référence,,,2,90.9,68.84,89.44,70.31,14.54
+Taux d'apprentissage,3e-4,--lr 3e-4,0,90.9,69.44,88.47,71.76,15.39
+Taux d'apprentissage,3e-4,--lr 3e-4,1,91.43,69.47,89.17,73.58,15.11
+Taux d'apprentissage,3e-4,--lr 3e-4,2,91.43,69.5,91.39,72.05,15.8
+Taux d'apprentissage,1e-3,--lr 1e-3,0,91.26,69.65,89.17,68.62,15.84
+Taux d'apprentissage,1e-3,--lr 1e-3,1,91.46,70.02,87.36,67.61,15.17
+Taux d'apprentissage,1e-3,--lr 1e-3,2,91.43,69.85,89.58,69.95,16.89
+Taux d'apprentissage,1e-2,--lr 1e-2,0,91.08,68.87,90.28,68.56,16.09
+Taux d'apprentissage,1e-2,--lr 1e-2,1,90.7,69.85,87.92,69.71,16.47
+Taux d'apprentissage,1e-2,--lr 1e-2,2,90.64,70.37,89.17,67.92,14.99
+Taux d'apprentissage,3e-2,--lr 3e-2,0,91.11,69.53,90.42,68.37,15.09
+Taux d'apprentissage,3e-2,--lr 3e-2,1,90.99,69.68,92.5,71.89,16.44
+Taux d'apprentissage,3e-2,--lr 3e-2,2,90.43,68.69,86.67,64.11,15.18
+Taille des lots,32,--batch-size 32,0,90.26,68.4,88.47,70.3,16.06
+Taille des lots,32,--batch-size 32,1,90.7,69.04,87.22,70.05,15.57
+Taille des lots,32,--batch-size 32,2,90.55,67.85,85.97,69.81,15.37
+Taille des lots,64,--batch-size 64,0,91.29,69.04,87.92,67.29,15.14
+Taille des lots,64,--batch-size 64,1,91.37,69.01,90.42,72.32,16.86
+Taille des lots,64,--batch-size 64,2,91.17,69.01,90.97,71.17,16.05
+Taille des lots,1024,--batch-size 1024,0,91.34,69.82,90.42,70.21,15.63
+Taille des lots,1024,--batch-size 1024,1,90.87,69.13,90.69,71.69,15.95
+Taille des lots,1024,--batch-size 1024,2,91.2,69.82,91.11,70.72,15.74
+Neurones par couche,32,--mlp-hidden 32,0,89.91,68.23,88.47,73.07,13.47
+Neurones par couche,32,--mlp-hidden 32,1,90.82,68.58,87.5,71.89,14.29
+Neurones par couche,32,--mlp-hidden 32,2,90.38,67.91,89.72,69.46,15.83
+Neurones par couche,64,--mlp-hidden 64,0,90.87,69.13,88.89,70.55,14.81
+Neurones par couche,64,--mlp-hidden 64,1,91.11,69.73,88.47,71.75,15.24
+Neurones par couche,64,--mlp-hidden 64,2,91.37,69.42,90.97,75.92,15.24
+Neurones par couche,1024,--mlp-hidden 1024,0,91.2,69.56,90.28,72.04,15.59
+Neurones par couche,1024,--mlp-hidden 1024,1,90.79,68.92,86.11,63.99,15.38
+Neurones par couche,1024,--mlp-hidden 1024,2,91.43,69.85,88.19,66.27,15.32
+Couches cachées,0,--mlp-layers 0,0,87.82,66.26,85.14,64.79,13.82
+Couches cachées,0,--mlp-layers 0,1,87.62,66.64,86.11,66.1,14.32
+Couches cachées,0,--mlp-layers 0,2,88.12,66.7,86.25,64.44,13.87
+Couches cachées,1,--mlp-layers 1,0,90.58,68.87,90.42,72.21,14.47
+Couches cachées,1,--mlp-layers 1,1,90.9,69.44,89.03,69.26,16.2
+Couches cachées,1,--mlp-layers 1,2,91.23,69.1,89.44,73.01,15.44
+Couches cachées,4,--mlp-layers 4,0,90.85,69.62,89.58,67.79,15.7
+Couches cachées,4,--mlp-layers 4,1,91.93,69.94,91.53,72.34,16.24
+Couches cachées,4,--mlp-layers 4,2,91.61,69.13,87.64,71.38,15.98
+Dropout,0,--dropout 0,0,91.02,69.5,87.64,67.75,13.96
+Dropout,0,--dropout 0,1,90.73,68.92,85.97,66.11,15.71
+Dropout,0,--dropout 0,2,91.02,69.7,85.56,67.05,15.32
+Dropout,"0,5",--dropout 0.5,0,91.17,69.7,89.31,71.76,16.33
+Dropout,"0,5",--dropout 0.5,1,90.85,69.59,90.42,70.97,15.24
+Dropout,"0,5",--dropout 0.5,2,91.34,69.65,91.25,73.84,16.22
+Weight decay,0,--weight-decay 0,0,91.4,69.53,87.64,69.27,14.25
+Weight decay,0,--weight-decay 0,1,91.75,70.31,89.58,67.33,15.28
+Weight decay,0,--weight-decay 0,2,90.85,69.3,88.19,67.92,15.55
+Weight decay,1e-2,--weight-decay 1e-2,0,91.67,69.76,91.11,68.68,15.84
+Weight decay,1e-2,--weight-decay 1e-2,1,91.26,69.01,90.97,71.33,15.64
+Weight decay,1e-2,--weight-decay 1e-2,2,91.14,68.89,90.42,71.17,14.35
+Weight decay,1,--weight-decay 1,0,88.17,66.67,86.11,66.88,14.86
+Weight decay,1,--weight-decay 1,1,89.2,68.11,92.22,70.77,15.41
+Weight decay,1,--weight-decay 1,2,88.88,67.65,85.28,64.69,14.08
+Label smoothing,"0,1",--label-smoothing 0.1,0,90.93,69.85,89.72,76.32,14.64
+Label smoothing,"0,1",--label-smoothing 0.1,1,91.55,69.79,89.86,71.38,15.3
+Label smoothing,"0,1",--label-smoothing 0.1,2,91.58,70.31,90.83,75.66,15.45
+Label smoothing,"0,2",--label-smoothing 0.2,0,91.05,70.34,89.86,73.65,15.25
+Label smoothing,"0,2",--label-smoothing 0.2,1,90.58,69.04,87.36,70.92,15.13
+Label smoothing,"0,2",--label-smoothing 0.2,2,90.96,70.14,90.28,75.05,15.98
+Évolution du taux,constant,--scheduler constant,0,91.34,69.39,90.69,72.28,15.03
+Évolution du taux,constant,--scheduler constant,1,91.31,69.33,87.78,70.66,15.7
+Évolution du taux,constant,--scheduler constant,2,91.4,69.82,89.58,69.58,16.37
+Évolution du taux,cosinus,--scheduler cosine,0,91.34,69.62,90.83,70.23,16.73
+Évolution du taux,cosinus,--scheduler cosine,1,91.55,69.76,89.72,67.7,14.89
+Évolution du taux,cosinus,--scheduler cosine,2,91.17,68.81,90.14,71.8,16.72
+Évolution du taux,paliers,--scheduler step,0,91.17,69.21,91.81,72.12,15.77
+Évolution du taux,paliers,--scheduler step,1,91.31,69.33,87.78,70.66,15.7
+Évolution du taux,paliers,--scheduler step,2,91.14,70.02,91.39,71.92,15.38
+Évolution du taux,cyclique,--scheduler cyclic,0,91.34,70.23,90.56,72.29,16.1
+Évolution du taux,cyclique,--scheduler cyclic,1,91.7,69.47,91.25,70.83,15.56
+Évolution du taux,cyclique,--scheduler cyclic,2,91.64,70.31,91.25,72.04,15.2
+BatchNorm,sans,--no-mlp-batchnorm,0,90.49,70.17,92.92,72.09,15.6
+BatchNorm,sans,--no-mlp-batchnorm,1,90.93,70.75,91.25,71.96,15.49
+BatchNorm,sans,--no-mlp-batchnorm,2,90.67,69.88,91.94,73.16,16.29
+Augmentation des points,avec,--augment light,0,91.29,69.73,90.42,76.87,14.86
+Augmentation des points,avec,--augment light,1,91.14,69.13,90.14,74.63,13.55
+Augmentation des points,avec,--augment light,2,91.37,70.34,90.83,78.02,16.48
+Arrêt anticipé,sans,--patience 0,0,91.43,69.53,91.25,73.22,14.97
+Arrêt anticipé,sans,--patience 0,1,91.43,69.99,88.89,70.2,15.84
+Arrêt anticipé,sans,--patience 0,2,90.99,69.5,91.25,73.31,15.46
+Référence,,,10,91.23,69.97,89.44,70.27,14.85
+Référence,,,11,91.37,69.94,90.28,71.03,15.3
+Référence,,,12,91.34,69.79,89.72,72.47,14.61
+Référence,,,13,91.31,70.25,89.17,69.47,15.3
+Référence,,,14,90.4,68.58,88.75,73.18,14.22
+Référence,,,15,91.67,70.49,89.72,68.82,15.38
+Référence,,,16,91.29,69.1,88.47,69.61,14.6
+Référence,,,17,91.73,68.98,89.58,71.08,15.06
+Référence,,,18,90.9,69.04,92.64,71.02,15.69
+Référence,,,19,91.31,69.44,88.19,69.17,15.41
+Augmentation des points,avec,--augment light,10,90.93,69.24,90.0,70.75,14.68
+Augmentation des points,avec,--augment light,11,91.67,69.65,90.56,74.59,15.32
+Augmentation des points,avec,--augment light,12,91.17,69.94,90.83,73.92,16.19
+Augmentation des points,avec,--augment light,13,90.64,69.42,90.0,73.6,14.63
+Augmentation des points,avec,--augment light,14,91.23,69.62,92.64,72.42,15.98
+Augmentation des points,avec,--augment light,15,91.29,69.47,90.42,75.09,14.85
+Augmentation des points,avec,--augment light,16,91.34,69.62,89.58,71.67,14.51
+Augmentation des points,avec,--augment light,17,91.14,69.44,89.31,74.0,14.01
+Augmentation des points,avec,--augment light,18,91.2,69.56,90.69,75.46,15.73
+Augmentation des points,avec,--augment light,19,91.58,69.82,90.14,77.05,15.7
+Label smoothing,"0,1",--label-smoothing 0.1,10,90.96,70.25,91.11,76.68,15.84
+Label smoothing,"0,1",--label-smoothing 0.1,11,91.73,69.36,87.08,70.11,14.96
+Label smoothing,"0,1",--label-smoothing 0.1,12,91.43,70.66,89.72,73.12,15.52
+Label smoothing,"0,1",--label-smoothing 0.1,13,91.34,69.99,88.89,71.54,15.06
+Label smoothing,"0,1",--label-smoothing 0.1,14,91.46,70.34,90.14,72.95,15.7
+Label smoothing,"0,1",--label-smoothing 0.1,15,91.31,70.34,91.67,76.11,15.5
+Label smoothing,"0,1",--label-smoothing 0.1,16,91.64,69.59,90.42,75.52,15.32
+Label smoothing,"0,1",--label-smoothing 0.1,17,90.9,69.62,89.31,73.17,14.88
+Label smoothing,"0,1",--label-smoothing 0.1,18,91.02,69.91,89.72,74.15,15.95
+Label smoothing,"0,1",--label-smoothing 0.1,19,91.08,70.49,90.69,74.6,16.16
+BatchNorm,sans,--no-mlp-batchnorm,10,90.4,69.99,92.5,72.58,15.77
+BatchNorm,sans,--no-mlp-batchnorm,11,90.67,70.2,90.14,70.85,15.5
+BatchNorm,sans,--no-mlp-batchnorm,12,90.73,69.65,92.08,73.91,15.48
+BatchNorm,sans,--no-mlp-batchnorm,13,90.32,70.08,92.08,75.11,15.98
+BatchNorm,sans,--no-mlp-batchnorm,14,90.2,69.7,90.69,72.87,15.11
+BatchNorm,sans,--no-mlp-batchnorm,15,90.2,68.75,90.28,72.18,14.63
+BatchNorm,sans,--no-mlp-batchnorm,16,90.87,69.01,89.58,71.37,15.39
+BatchNorm,sans,--no-mlp-batchnorm,17,90.9,70.08,90.97,72.11,15.34
+BatchNorm,sans,--no-mlp-batchnorm,18,90.38,69.56,90.97,74.45,16.62
+BatchNorm,sans,--no-mlp-batchnorm,19,90.43,69.47,92.36,69.39,15.91
