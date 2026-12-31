@@ -305,8 +305,10 @@ découpage aléatoire, mais 79,5\,\% avec le découpage par blocs : une grande p
 \fg{} venait des quasi-doublons. Dans le protocole final (1\,000 images par lettre), le test par blocs donne
 74,3\ppm{}2,4\,\% (tableau~\ref{tab:principal}, première ligne). Sur les bases nouvelles, le score chute à
 environ 50\,\% (ASL Alphabet Test, ASL-HG) et 14\,\% (Sign MNIST), alors que la précision en validation
-dépassait 90\,\%. \textbf{Le modèle a appris le décor et l'éclairage d'ASL Alphabet autant que la forme de
-la main.} La chute existe dans l'autre sens : un modèle entraîné sur Sign MNIST obtient 100\,\% sur sa
+dépassait 90\,\% (le bloc de test, fait des dernières images de chaque lettre, est aussi le plus sombre).
+\textbf{Le modèle semble avoir appris le décor et l'éclairage d'ASL Alphabet autant que la forme de
+la main.} La chute existe dans l'autre sens : lors de l'étude préliminaire (une graine), un modèle entraîné sur
+Sign MNIST obtient 100\,\% sur sa
 propre base, mais 12,5\,\% sur ASL Alphabet Test.
 
 \begin{table*}[t]
@@ -335,8 +337,8 @@ Points clés (cascade), augmentés & 69,6\ppm{}0,5 & \textbf{88,6\ppm{}0,7} & \t
 
 \begin{table}[t]
 \centering
-\caption{Techniques testées avec une seule graine (accuracy, \%). Toutes sauf la première partent de
-l'augmentation correspondante, 8 époques. Une différence de moins de 3 points n'est pas significative.}
+\caption{Techniques testées avec une seule graine, toutes entraînées 8 époques (accuracy, \%). Mixup et
+CutMix sont ajoutés à l'augmentation forte. Une différence de moins de 3 points n'est pas significative.}
 \label{tab:unegraine}
 \small
 \setlength{\tabcolsep}{3.5pt}
@@ -357,9 +359,9 @@ Augm. forte + CutMix & 84,7 & 45,7 & 39,8 & 29,6 \\
 
 \paragraph{Augmentation de données.} L'augmentation forte améliore nettement le modèle image : +22 points
 sur le test par blocs, +7 sur ASL-HG, +27 sur Sign MNIST, des écarts bien supérieurs à la variation entre
-graines. L'augmentation légère (tableau~\ref{tab:unegraine}), qui ne modifie que le cadrage, n'apporte
-presque rien et fait même baisser le test par blocs : \textbf{c'est la partie photométrique (lumière,
-couleurs, flou, gris) qui compte}. Elle correspond aux différences réelles entre bases : contre-jour d'ASL
+graines. L'augmentation légère (tableau~\ref{tab:unegraine}), qui ne modifie que le cadrage, gagne
+un peu sur ASL-HG (+4,5 points, une graine) mais rien sur les autres bases, et fait baisser le test par
+blocs : \textbf{l'essentiel du gain vient de la partie photométrique (lumière, couleurs, flou, gris)}. Elle correspond aux différences réelles entre bases : contre-jour d'ASL
 Alphabet, niveaux de gris et faible résolution de Sign MNIST. En revanche, ASL Alphabet Test ne progresse
 pas : ses décors chargés posent un autre problème que l'éclairage.
 
@@ -467,8 +469,8 @@ Alphabet Test (+8 points), dont les fonds sont les plus chargés. Combiné à l'
 64,8\,\% et 57,7\,\% sur les deux bases de vraies photos, au niveau du label smoothing (66,2\,\% et
 59,5\,\%) compte tenu des écarts-types.
 
-\paragraph{Points clés.} La cascade fait passer la détection de 80,2\,\% à 95,9\,\% sur l'ensemble d'ASL
-Alphabet, de 96,2\,\% à 100\,\% sur ASL Alphabet Test et de 4,9\,\% à 61,9\,\% sur Sign MNIST (99,95\,\%
+\paragraph{Points clés.} La cascade fait passer la détection de 80,2\,\% à 95,9\,\% sur les 24\,000 images
+d'ASL Alphabet utilisées, de 96,2\,\% à 100\,\% sur ASL Alphabet Test et de 4,9\,\% à 61,9\,\% sur Sign MNIST (99,95\,\%
 sur ASL-HG). Le modèle à points clés est de loin le meilleur sur les vraies bases nouvelles (88,6\,\% et
 69,3\,\%) : le squelette ne dépend ni du fond ni de la couleur de peau. La figure~\ref{fig:qualitatif}
 l'illustre : sur ASL Alphabet Test (graine 0), le modèle image se trompe et les points clés ont raison
@@ -495,8 +497,8 @@ P3 à 100\,\%). Le modèle image avec augmentation forte, évalué lors de l'ét
 retournement horizontal autorisé), obtient 80,5\ppm{}17,4\,\% (de 35,5\,\% à 96,8\,\%). Quand la personne
 change mais pas les conditions de prise de vue, les points clés sont à la fois plus précis et beaucoup
 plus réguliers d'une personne à l'autre. Une seule graine par personne : l'écart-type mesure ici la
-variation entre personnes. L'analyse du cas atypique P3 (35,5\,\% en LOSO ResNet-18) réfute l'hypothèse d'un signeur gaucher :
-MediaPipe détecte 99,2\,\% de mains droites sur P3, comme sur les 9 autres signeurs. Les matrices de
+variation entre personnes. Pour le cas atypique P3 (35,5\,\% en LOSO ResNet-18), on pourrait penser que cette personne signe
+de la main gauche : MediaPipe détecte pourtant 99,2\,\% de mains droites sur P3, comme sur les 9 autres personnes. Les matrices de
 confusion montrent un effondrement vers la lettre B (80 à 98\,\% des lettres R, X, P, O, G, H, U), lié au
 cadrage et à l'éclairage propres à P3. En entraînement multi-domaines (section~\ref{sec:multidomaine}),
 ConvNeXt-Tiny atteint 78,5\,\% sur P3 sans avoir vu ASL-HG, et la dispersion sur P1--P10 tombe à
