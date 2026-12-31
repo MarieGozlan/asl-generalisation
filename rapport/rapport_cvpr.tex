@@ -491,21 +491,16 @@ R, et P confondu avec Q, deux lettres qui diffèrent surtout par l'orientation d
 \label{fig:qualitatif}
 \end{figure*}
 
-\paragraph{Nouvelles personnes (LOSO sur ASL-HG).} Entraîné et testé sur ASL-HG, en laissant à chaque fois
-une personne de côté (500 images par lettre), le modèle à points clés obtient 93,9\ppm{}3,6\,\% (de
-88,7\,\% pour P1 à 100\,\% pour P2), et 96,2\ppm{}4,1\,\% avec augmentation des points (de 86,7\,\% pour
-P3 à 100\,\%). Le modèle image avec augmentation forte, évalué lors de l'étude préliminaire (5 époques,
-retournement horizontal autorisé), obtient 80,5\ppm{}17,4\,\% (de 35,5\,\% à 96,8\,\%). Quand la personne
-change mais pas les conditions de prise de vue, les points clés sont à la fois plus précis et beaucoup
-plus réguliers d'une personne à l'autre. Une seule graine par personne : l'écart-type mesure ici la
-variation entre personnes. Pour le cas atypique P3 (35,5\,\% en LOSO ResNet-18), on pourrait penser que cette personne signe
-de la main gauche : MediaPipe détecte pourtant 99,2\,\% de mains droites sur P3, comme sur les 9 autres personnes. Les matrices de
-confusion montrent un effondrement vers la lettre B (80 à 98\,\% des lettres R, X, P, O, G, H, U), lié au
-décor : P3 est photographiée devant un rideau à motifs, à contre-jour, alors que les autres personnes le
-sont devant un mur uni. En entraînement multi-domaines (section~\ref{sec:multidomaine}),
-ConvNeXt-Tiny atteint 78,5\,\% sur P3 sans avoir vu ASL-HG, et la dispersion sur P1--P10 tombe à
-81,2\ppm{}5,0\,\%. Les protocoles diffèrent (LOSO d'un côté, autre base d'entraînement de l'autre) : la
-comparaison est indicative. Notons que le modèle à points clés, en LOSO, obtient déjà 86,7\,\% sur P3.
+\paragraph{Nouvelles personnes (LOSO sur ASL-HG).} Entraîné et testé sur ASL-HG en laissant à chaque fois
+une personne de côté (une graine par personne : l'écart-type mesure la variation entre personnes), le modèle
+à points clés obtient 93,9\ppm{}3,6\,\%, et 96,2\ppm{}4,1\,\% avec augmentation des points (de 86,7 à
+100\,\%). Le modèle image avec augmentation forte (étude préliminaire, 5 époques, retournement autorisé)
+obtient 80,5\ppm{}17,4\,\% (de 35,5 à 96,8\,\%) : quand seule la personne change, les points clés sont
+plus précis et bien plus réguliers. Le cas extrême est P3 (35,5\,\%), dont de nombreuses lettres (R, X, P,
+O, G, H, U) sont prises pour B : P3 est photographiée devant un rideau à motifs, à contre-jour, les autres
+personnes devant un mur uni. Les points clés, qui ignorent le fond, obtiennent 86,7\,\% sur P3, et
+ConvNeXt-Tiny entraîné en multi-domaines (section~\ref{sec:multidomaine}) 78,5\,\% sans avoir vu ASL-HG
+(comparaison indicative : les protocoles diffèrent).
 
 \subsection{Combinaison image + points clés}
 \label{sec:combinaison}
@@ -557,15 +552,11 @@ sens de notre choix de ne pas retourner les images.
 
 \begin{table*}[t]
 \centering
-\caption{Benchmark multi-domaines (mix 55\,\% réel / 45\,\% synthétique, augmentation forte, 1 graine).
-Accuracy (\%) sur trois domaines jamais vus, robustesse moyenne sur 24 tests de corruptions sur Roboflow
-(8 dégradations $\times$ niveaux 1, 3, 5) et latence médiane (\emph{batch size} 1). Les latences ne comptent pas la détection MediaPipe, nécessaire au MLP 92D et
-à l'hybride. Les modèles ne voient pas tous les mêmes images d'ASL-HG et de Sign MNIST : ASL-HG
-complète (23\,553) sauf pour le MLP 92D et l'hybride (11\,786, images dont les points clés sont en cache) ;
-pour Sign MNIST, 34\,627 images (entraînement et test) pour les CNN de la première partie du tableau,
-7\,172 (test) pour DINOv2 et ConvNeXt, 2\,492 pour le MLP 92D et l'hybride. Sur ces deux colonnes, la
-comparaison n'est qu'indicative. Sur Roboflow, tous les modèles voient
-les mêmes 520 images.}
+\caption{Benchmark multi-domaines (1 graine). Accuracy (\%) sur trois domaines jamais vus, robustesse
+moyenne sur 24 corruptions de Roboflow (8 dégradations $\times$ niveaux 1, 3, 5) et latence médiane (lots de
+1 image, sans la détection MediaPipe). Roboflow : les mêmes 520 images pour tous ; ASL-HG et Sign MNIST :
+ensembles d'images différents selon les modèles (section~\ref{sec:methode-multidomaine}), comparaison
+indicative.}
 \label{tab:multidomaine}
 \small
 \setlength{\tabcolsep}{3pt}
@@ -609,16 +600,13 @@ les données d'entraînement compte plus que régulariser}, ce qui rejoint les c
 de~\citet{gulrajani2021domaingen}.
 
 \paragraph{Gains de l'hybride et compromis précision--latence.}
-Avec 0,12\,ms sur CPU, le MLP sur points clés 92D surpasse EfficientNet-B0 sur Roboflow (64,2\,\%, 89,6\,\%
-de détection) et ASL-HG (79,3\,\%), mais décroche sur Sign MNIST (4,9\,\% de détection sans la cascade de
-la section~\ref{sec:pointscles}). Sa fusion tardive avec ConvNeXt-Tiny franchit \textbf{80,2\,\%} sur Roboflow (F1 macro
-79,8\,\%, soit +21 points par rapport à EfficientNet-B0 entraîné sur le même mélange), \textbf{82,1\,\%} sur ASL-HG (F1
-81,3\,\%) et domine également la robustesse moyenne sur 24 corruptions (\textbf{69,5\,\%}), le repli
-automatique sur ConvNeXt absorbant les décrochages de MediaPipe sous bruit ou obscurité extrêmes. Sur le
-front de Pareto (figure~\ref{fig:pareto}), l'hybride et ConvNeXt-Tiny occupent l'optimum haute précision sur
-GPU ($\sim$9\,ms), tandis que MobileNetV3-Large (25,3\,ms CPU) et EfficientNet-B0 (70,3\,ms CPU) restent les
-meilleurs compromis pour un déploiement temps réel léger sur CPU (testé en démo webcam avec lissage temporel
-sur 7 images).
+Le MLP 92D seul dépasse EfficientNet-B0 sur Roboflow (64,2\,\%, avec 89,6\,\% de détection) mais échoue sur
+Sign MNIST, faute de cascade. Sa fusion avec ConvNeXt-Tiny atteint \textbf{80,2\,\%} sur Roboflow (F1
+macro 79,8\,\%), soit 4,4 points de plus que ConvNeXt seul sur les mêmes images, et la meilleure robustesse
+moyenne (69,5\,\%), le repli sur ConvNeXt prenant le relais quand MediaPipe échoue. Sur le front de Pareto
+(figure~\ref{fig:pareto}), l'hybride et ConvNeXt-Tiny offrent la meilleure précision, à environ 9\,ms sur
+GPU ; sur CPU, MobileNetV3-Large (25,3\,ms) et EfficientNet-B0 (70,3\,ms) restent les meilleurs compromis
+(démo webcam avec lissage temporel sur 7 images).
 
 \begin{figure}[t]
 \centering
@@ -655,18 +643,16 @@ dépendent d'un détecteur externe, MediaPipe. En multi-domaines, la validation 
 n'ont été lancés qu'avec une graine faute de budget GPU, les points clés 92D ont été évalués sans la cascade
 de détection, et les modèles ne sont pas tous évalués sur les mêmes images d'ASL-HG et de Sign MNIST. La
 sélection des modèles et le réglage de $\alpha$ sur la validation Roboflow, du même domaine que Roboflow
-Test, avantagent aussi un peu ces modèles sur cette base. Enfin, les lettres dynamiques (J, Z) restent hors périmètre et les
-confusions persistent entre poings fermés (A, E, M, N, S, T).
+Test, avantagent aussi un peu ces modèles sur cette base. Enfin, les confusions persistent entre poings fermés (A, E, M, N, S, T).
 
 \paragraph{Perspectives.} Mener une recherche des hyperparamètres par grille ou aléatoire, validée sur
-une autre base que celle d'entraînement ; améliorer la détection sur les images très recadrées (Sign MNIST) ; réunir dans un seul pipeline la cascade de détection MediaPipe et les descripteurs
-92D (avec entraînement multi-domaines sur 3 graines) ; évaluer une perte métrique (ArcFace~\cite{deng2019arcface}) sur le groupe
-des poings fermés ; exporter un modèle léger en ONNX/INT8 pour CPU ; et valider le système sur une base de
+une autre base que celle d'entraînement ; améliorer la détection sur les images très recadrées (Sign MNIST) ; combiner la cascade de détection et les descripteurs 92D, sur 3 graines ; évaluer une perte métrique (ArcFace~\cite{deng2019arcface}) sur le groupe
+des poings fermés ; et valider le système sur une base de
 test maison filmée avec nos propres mains (gauche et droite).
 
-\paragraph{Code et données.} Code, commandes et tableaux complets :
-\url{https://github.com/MarieGozlan/asl-generalisation}. Les données ne sont pas dans le dépôt : les six
-bases sont publiques (références ci-dessous) et le dépôt fournit les scripts qui les préparent.
+\paragraph{Code et données.} Code et tableaux complets :
+\url{https://github.com/MarieGozlan/asl-generalisation}. Les six bases, publiques, ne sont pas dans le
+dépôt, qui fournit les scripts qui les préparent.
 
 {
     \small
